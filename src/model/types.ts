@@ -182,6 +182,27 @@ export interface UmtsParams {
   gsmNbrCount?: number | null;
 }
 
+export interface GsmParams {
+  bscId?: string;
+  bcfId?: string;
+  btsId?: string;
+  lac?: string | null;
+  rac?: string | null;
+  ci?: string | null;
+  bcch?: number | null;
+  bsicNcc?: number | null;
+  bsicBcc?: number | null;
+  band?: 'GSM900' | 'DCS1800' | string;
+  hoppingMode?: 'N' | 'BB' | 'RF' | string | null;
+  hsn?: number | null;
+  maio?: number | null;
+  malId?: string | null;
+  trxCount?: number | null;
+  txPowerDbm?: number | null;
+  freqGroup?: string | null;
+  gsmNbrCount?: number | null;
+}
+
 export interface Cell {
   cellKey: string;
   nodeKey: string;
@@ -217,9 +238,10 @@ export interface Cell {
   lte?: LteParams;
   nr?: NrParams;
   umts?: UmtsParams;
+  gsm?: GsmParams;
   provenance: Record<string, Provenance>;
-  /** Live network parameters from the dump. The CSDB values stay untouched in lte/nr/umts. */
-  dumpLogical?: { lte?: LteParams; nr?: NrParams; umts?: UmtsParams; adminState?: Cell['adminState'] };
+  /** Live network parameters from the dump. The CSDB values stay untouched in lte/nr/umts/gsm. */
+  dumpLogical?: { lte?: LteParams; nr?: NrParams; umts?: UmtsParams; gsm?: GsmParams; adminState?: Cell['adminState'] };
   /** Parameter keys where the user chose "Keep CSDB", so the audit uses the CSDB value. */
   keptCsdbKeys?: string[];
   taP95Km?: number | null;
@@ -239,11 +261,200 @@ export interface Relation {
   cioDb?: number | null;
   hoAttempts?: number;
   hoSuccesses?: number;
+  lastHoTime?: string | null;
+  noHoDays?: number | null;
+  hoAllowed?: boolean;
+  removeAllowed?: boolean;
+  isX2Allowed?: boolean;
+  blacklistReason?: string | null;
   externalPci?: number | null;
   externalTac?: string | null;
   externalCarrier?: number | null;
   externalCellId?: string | null;
   source: 'dump' | 'demo';
+}
+
+export interface TransportLink {
+  id: string;
+  srcNodeKey: string;
+  tgtNodeKey?: string | null;
+  linkType: 'X2' | 'Xn' | 'S1' | 'NG' | 'IPSEC';
+  localIp?: string | null;
+  remoteIp?: string | null;
+  subnet?: string | null;
+  vlanId?: number | null;
+  ipsecEnabled?: boolean;
+  ikeProfile?: string | null;
+  tunnelStatus?: 'up' | 'down' | 'planned' | 'unknown';
+  certRef?: string | null;
+  source: 'dump' | 'demo' | 'planned';
+}
+
+export interface NeighborHoStat {
+  srcCellKey: string;
+  tgtCellKey: string;
+  periodDays: number;
+  hoAttempts: number;
+  hoSuccesses: number;
+  tooEarly?: number;
+  tooLate?: number;
+  wrongCell?: number;
+  pingPong?: number;
+  rlfCount?: number;
+  interFreq?: boolean;
+  lastHoTime?: string | null;
+}
+
+export interface HourlyCellProfile {
+  cellKey: string;
+  ts: string; // ISO hour
+  prbDlPct?: number | null;
+  prbUlPct?: number | null;
+  rrcUsers?: number | null;
+  sgnbUsers?: number | null;
+  trafficMb?: number | null;
+  rtwpDbm?: number | null;
+  dlPowerPct?: number | null;
+  codeUtilPct?: number | null;
+  hsdpaUsers?: number | null;
+  availPct?: number | null;
+}
+
+export interface AlarmRecord {
+  id: string;
+  cellKey: string;
+  severity: 'critical' | 'major' | 'minor' | 'warning';
+  title: string;
+  startTs: string;
+  endTs?: string | null;
+  active: boolean;
+  maintenanceFlag?: boolean;
+}
+
+export interface BaselineCellEntry {
+  siteKey: string;
+  cellKey: string;
+  cellName: string;
+  tech: Tech;
+  band: string;
+  pciOrPscOrBcch?: number | null;
+  rsi?: number | null;
+  tacOrLac?: string | null;
+}
+
+export interface BaselineSnapshot {
+  id: string;
+  label: string;
+  capturedAt: string;
+  cells: BaselineCellEntry[];
+}
+
+export interface AscTemplatePool {
+  enbIdNext: number;
+  gnbIdNext: number;
+  mrbtsIdNext: number;
+  wbtsIdNext: number;
+  bscIdDefault: string;
+  tacPool4g: string;
+  tacPool5g: string;
+  lacPool: string;
+  plmn: string;
+  vlanBase: number;
+  ipCidr: string;
+  ipNextOffset: number;
+  defaultBandwidth4gMHz: number;
+  defaultBandwidth5gMHz: number;
+}
+
+export type SonPackId = 'planning' | 'anr' | 'reuse' | 'mobility' | 'diagnostics';
+
+export type SonFunctionId =
+  | 'asc'
+  | 'enb_auto_plan'
+  | 'gnb_auto_plan'
+  | 'anr'
+  | 'anr_5g'
+  | 'anr_4g_irat'
+  | 'anr_4g_cleanup'
+  | 'pci_reuse'
+  | 'pci_opt_5g'
+  | 'pci_reuse_lte'
+  | 'prach_opt'
+  | 'prach_opt_5g'
+  | 'prach_opt_lte'
+  | 'bcch_gfo'
+  | 'mro_lte'
+  | 'mlb_wcdma'
+  | 'cad'
+  | 'ncdo'
+  | 'energy_saving'
+  | 'sleeping_cell_5g';
+
+export type SonReadiness = 'ready' | 'partial' | 'missing_inputs';
+export type SonApprovalStatus = 'pending' | 'approved' | 'held' | 'rejected';
+
+export interface SonChangeItem {
+  id: string;
+  runId: string;
+  functionId: SonFunctionId;
+  tech: Tech | 'Multi' | 'ENDC';
+  targetType: 'cell' | 'site' | 'relation' | 'node' | 'transport';
+  targetKey: string;
+  targetName: string;
+  siteKey?: string;
+  action: 'UPDATE' | 'CREATE' | 'DELETE' | 'BLACKLIST' | 'SCHEDULE' | 'RESET' | 'CHECKLIST' | 'CONFIGURE_IPSEC';
+  moClass: string;
+  parameter: string;
+  previousValue: string;
+  proposedValue: string;
+  rollbackValue: string;
+  reason: string;
+  confidence: 'A' | 'B' | 'C';
+  impactScore: number; // 0..100
+  approvalStatus: SonApprovalStatus;
+  extra?: Record<string, string | number | boolean | null>;
+}
+
+export interface SonRunSummaryMetric {
+  label: string;
+  before: string | number;
+  after: string | number;
+  unit?: string;
+  delta?: string;
+  good?: boolean;
+}
+
+export interface SonRunResult {
+  id: string;
+  functionId: SonFunctionId;
+  runAt: string;
+  readinessStatus: SonReadiness;
+  missingInputs: string[];
+  notes: string[];
+  paramsUsed: Record<string, string | number | boolean>;
+  metrics: SonRunSummaryMetric[];
+  changes: SonChangeItem[];
+  chartData?: {
+    kind: 'bars' | 'hourly' | 'matrix' | 'sectors';
+    title: string;
+    labels: string[];
+    seriesA: number[];
+    seriesB?: number[];
+    seriesALabel?: string;
+    seriesBLabel?: string;
+    unit?: string;
+  };
+}
+
+export interface SonWorkspaceState {
+  runs: Partial<Record<SonFunctionId, SonRunResult>>;
+  changeQueue: SonChangeItem[];
+  transportLinks: TransportLink[];
+  neighborHoStats: NeighborHoStat[];
+  hourlyProfiles: HourlyCellProfile[];
+  alarms: AlarmRecord[];
+  baselineSnapshot: BaselineSnapshot | null;
+  ascPool: AscTemplatePool;
 }
 
 export interface ManagedObject {
@@ -567,6 +778,7 @@ export interface ProjectState {
     name: string;
     features: GeoJSONFeature[];
   } | null;
+  son?: SonWorkspaceState;
 }
 
 export interface GeoJSONFeature {

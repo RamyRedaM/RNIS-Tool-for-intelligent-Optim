@@ -80,6 +80,10 @@ export async function packProject(
     'audit/log.ndjson': strToU8(state.auditLog.map(a => JSON.stringify(a)).join('\n')),
   };
 
+  if (state.son) {
+    parts['results/son.json'] = strToU8(JSON.stringify(state.son));
+  }
+
   if (options.mode === 'full') {
     parts['dump/objects.json'] = strToU8(JSON.stringify({ dumps: state.dumps, mos: state.mos }));
     parts['kpi/raw.json'] = strToU8(JSON.stringify({ points: state.kpiRawPoints }));
@@ -244,6 +248,7 @@ export async function unpackProject(
     geojsonOverlay: results.geojsonOverlay ?? null,
     templates: tmplData.templates || [],
     userSynonyms: tmplData.userSynonyms || {},
+    son: safeParse<ProjectState['son']>('results/son.json', undefined),
     auditLog,
   };
 

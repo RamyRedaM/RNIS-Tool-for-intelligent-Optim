@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   Home, Upload, Table2, FileCode2, GitCompare, BarChart3,
-  AlertTriangle, ShieldCheck, Map as MapIcon, Compass, Download, Settings, HelpCircle,
+  AlertTriangle, ShieldCheck, SlidersHorizontal, Map as MapIcon, Compass, Download, Settings, HelpCircle,
 } from 'lucide-react';
 import { RNIS_APP_VERSION } from '../../core/project';
 import { countFindings } from '../../rules/engine';
@@ -31,6 +31,7 @@ const NAV_GROUPS: { label: string; items: { id: ViewId; label: string; icon: Rea
       { id: 'kpi', label: 'KPI Analytics', icon: BarChart3 },
       { id: 'areas', label: 'Problem Areas', icon: AlertTriangle },
       { id: 'rules', label: 'Rule Audit', icon: ShieldCheck },
+      { id: 'son', label: 'SON', icon: SlidersHorizontal },
       { id: 'map', label: 'Sites Map', icon: MapIcon },
       { id: 'site360', label: 'Site 360', icon: Compass },
     ],
@@ -52,6 +53,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
     if (id === 'correlation' && project.correlations.length) return String(project.correlations.length);
     if (id === 'areas' && project.problemAreas.length) return String(project.problemAreas.length);
     if (id === 'rules' && project.violations.length) return String(countFindings(project.ruleSummaries));
+    if (id === 'son' && project.son?.changeQueue.length) return String(project.son.changeQueue.length);
     return null;
   };
 

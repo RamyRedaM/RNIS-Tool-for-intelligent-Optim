@@ -9,6 +9,7 @@ export type ViewId =
   | 'kpi'
   | 'areas'
   | 'rules'
+  | 'son'
   | 'map'
   | 'site360'
   | 'export'

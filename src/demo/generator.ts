@@ -2,9 +2,13 @@ import { DEFAULT_CONFIG, type RnisConfig } from '../config/defaults';
 import { computeEci, computeNciString, computeUtranCellId } from '../model/identifiers';
 import { earfcnToFreqMHz, gscnToFreqMHz, nrArfcnToFreqMHz, zczcToNcs } from '../model/bands';
 import { angleDiffDeg, bearingDegrees, geodesicDestination, haversineMeters } from '../geo/geodesy';
-import type { Cell, DumpMetadata, KpiSeriesPoint, ManagedObject, NetworkNode, ProjectState, Relation, Sector, Site } from '../model/types';
+import type {
+  AlarmRecord, BaselineSnapshot, Cell, DumpMetadata, HourlyCellProfile, KpiSeriesPoint,
+  ManagedObject, NeighborHoStat, NetworkNode, ProjectState, Relation, Sector, Site, TransportLink,
+} from '../model/types';
 import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../core/project';
 import { recorrelate, runAnalysis } from '../core/pipeline';
+import { DEFAULT_ASC_POOL } from '../son/catalog';
 
 /**
  * Deterministic seeded demo network generator (Section 23).
@@ -345,6 +349,66 @@ export function generateDemoProject(
           dump: { file: 'demo_nokia_3g.xml', path: `PLMN-PLMN/RNC-301/WBTS-${wbtsId}/WCEL-${cid3g}`, importVersion: 1 },
         },
       });
+
+      // --- 2G GSM Cell (GSM900) on first 12 sites for BCCH GFO & LTE-GSM IRAT ---
+      if (i < 12) {
+        const gKey = `2G:BSC01:${siteCode}_G${sIdx + 1}`;
+        const bcchClean = 1 + ((i * 3 + sIdx) * 3) % 114;
+        const bcchVal = kind === 'faulty' && ((i === 0 && sIdx === 0) || (i === 1 && sIdx === 0)) ? 10
+          : kind === 'faulty' && i === 2 && sIdx === 0 ? 11
+          : bcchClean;
+        cells.push({
+          cellKey: gKey,
+          nodeKey: `NODE:BSC01`,
+          siteKey,
+          sectorKey,
+          tech: '2G',
+          cellName: `${siteCode}_G09_${secId}`,
+          localCellId: String(sIdx + 1),
+          band: 'GSM900',
+          carrierLabel: 'GSM900',
+          adminState: 'Unlocked',
+          operState: 'Enabled',
+          plmnList: ['424-02'],
+          azimuthDeg: az,
+          isOmni: false,
+          isIndoor: false,
+          beamwidthDeg: 65,
+          mechTiltDeg: 2,
+          elecTiltDeg: 3,
+          totalTiltDeg: 5,
+          heightAglM: 28,
+          antennaModel: 'ANT-GSM-65',
+          siteCode,
+          lat: siteLat,
+          lon: siteLon,
+          cluster,
+          region,
+          city: 'Demo City',
+          siteType: 'macro',
+          source: 'both',
+          gsm: {
+            bscId: 'BSC01',
+            bcfId: String(100 + i),
+            btsId: String(i * 3 + sIdx + 1),
+            lac: '2001',
+            rac: '10',
+            ci: String(5000 + i * 10 + sIdx),
+            bcch: bcchVal,
+            bsicNcc: i % 8,
+            bsicBcc: sIdx % 8,
+            band: 'GSM900',
+            hoppingMode: 'BB',
+            hsn: (i % 63) + 1,
+            maio: sIdx,
+            trxCount: 4,
+            txPowerDbm: 43,
+          },
+          provenance: {
+            csdb: { file: 'demo_csdb_2g.csv', sheet: 'CSV', row: cells.length + 2, importVersion: 1 },
+          },
+        });
+      }
     }
   }
 
@@ -358,7 +422,7 @@ export function generateDemoProject(
   const gap = (a: Cell, b: Cell) => { const p = real(a), q = real(b); return haversineMeters(p.lat, p.lon, q.lat, q.lon); };
   const looksAt = (a: Cell, b: Cell) => a.azimuthDeg !== null && angleDiffDeg(a.azimuthDeg, bearingDegrees(real(a).lat, real(a).lon, real(b).lat, real(b).lon)) <= a.beamwidthDeg / 2 + 30;
   const groups = new Map<string, Cell[]>();
-  for (const c of cells) if (c.tech !== '3G') groups.set(c.band, [...(groups.get(c.band) ?? []), c]);
+  for (const c of cells) if (c.tech === '4G' || c.tech === '5G') groups.set(c.band, [...(groups.get(c.band) ?? []), c]);
   for (const g of groups.values()) for (const a of g) for (const b of g) {
     if (a === b) continue;
     if (a.siteKey === b.siteKey || (gap(a, b) <= REACH_M && looksAt(a, b) && looksAt(b, a))) link(a, b, a.tech === '4G' ? 'LNREL' : 'NRREL');
@@ -431,7 +495,8 @@ export function generateDemoProject(
     params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v)])),
   });
   for (const c of cells) {
-    const dn = c.provenance.dump!.path!;
+    const dn = c.provenance.dump?.path;
+    if (!dn) continue;
     if (c.lte) {
       mo('LNCEL', 'NOKLTE:LNCEL', 'FL24R1', dn, 'demo_4g', { cellName: c.cellName, lcrId: c.localCellId, phyCellId: c.lte.pci, tac: c.lte.tac, pMax: c.lte.pMaxDbm! * 10, administrativeState: 'unlocked' });
       mo('LNCEL_FDD', 'NOKLTE:LNCEL_FDD', 'FL24R1', `${dn}/LNCEL_FDD-0`, 'demo_4g', { earfcnDL: c.lte.earfcnDl, dlChBw: c.lte.dlBwMHz! * 10, rootSeqIndex: c.lte.rsi, prachCS: c.lte.zczc, prachConfIndex: c.lte.prachConfigIndex, prachFreqOff: c.lte.prachFreqOffset });
@@ -568,6 +633,146 @@ export function generateDemoProject(
     demoMeta: { kind, injectedFaults },
     geojsonOverlay: null,
   };
+
+  // --- Auxiliary SON Feeds (HO matrix, hourly profiles, alarms, baseline snapshot, IPSec links) ---
+  const neighborHoStats: NeighborHoStat[] = [];
+  const hourlyProfiles: HourlyCellProfile[] = [];
+  const alarms: AlarmRecord[] = [];
+  const transportLinks: TransportLink[] = [];
+  const byKey = new Map(cells.map((c) => [c.cellKey, c]));
+  const lteRels = relations.filter((r) => r.type === 'LNREL' && r.tgtCellKey);
+  const cadSite = sites[Math.min(5, sites.length - 1)]?.siteKey;
+
+  lteRels.slice(0, 260).forEach((r, idx) => {
+    const src = byKey.get(r.srcCellKey);
+    const tgt = r.tgtCellKey ? byKey.get(r.tgtCellKey) : undefined;
+    if (!src || !tgt) return;
+    let att = 120 + (idx % 9) * 25;
+    let succ = Math.round(att * 0.985);
+    let tooEarly = 2;
+    let tooLate = 3;
+    let pingPong = 2;
+
+    if (kind === 'faulty') {
+      if (idx === 10) { att = 80; succ = 52; } // chronic failing pair -> ANR blacklist
+      if (idx === 11) { att = 0; succ = 0; r.noHoDays = 21; } // stale zero-HO -> delete
+      if (idx === 14) { tooLate = 34; } // MRO too-late
+      if (idx === 15) { tooEarly = 29; } // MRO too-early
+      if (idx === 16) { pingPong = 26; } // MRO ping-pong
+    }
+    neighborHoStats.push({
+      srcCellKey: r.srcCellKey,
+      tgtCellKey: r.tgtCellKey!,
+      periodDays: 7,
+      hoAttempts: att,
+      hoSuccesses: succ,
+      tooEarly,
+      tooLate,
+      pingPong,
+      interFreq: kind === 'faulty' && idx === 17,
+    });
+  });
+
+  // Inject clear crossed-sector HO bearing pattern on DXB006 B3 in faulty demo (S1 <-> S2 swap)
+  if (kind === 'faulty' && cadSite) {
+    const sCells = cells.filter((c) => c.siteKey === cadSite && c.tech === '4G' && c.band === 'B3').sort((a, b) => (a.azimuthDeg ?? 0) - (b.azimuthDeg ?? 0));
+    if (sCells.length === 3) {
+      const others = cells.filter((c) => c.siteKey !== cadSite && c.tech === '4G' && c.band === 'B3' && c.lat !== null && c.lon !== null);
+      const findDir = (deg: number) => others
+        .map((o) => ({ o, d: angleDiffDeg(deg, bearingDegrees(sCells[0].lat!, sCells[0].lon!, o.lat!, o.lon!)), m: haversineMeters(sCells[0].lat!, sCells[0].lon!, o.lat!, o.lon!) }))
+        .filter((x) => x.m < 3200)
+        .sort((a, b) => a.d - b.d)[0]?.o;
+      const north = findDir(sCells[0].azimuthDeg ?? 0);
+      const se = findDir(sCells[1].azimuthDeg ?? 120);
+      if (north && se) {
+        // S1 gets traffic heading SE, S2 gets traffic heading N -> unmistakable S1 <-> S2 swap
+        neighborHoStats.push({ srcCellKey: sCells[0].cellKey, tgtCellKey: se.cellKey, periodDays: 7, hoAttempts: 900, hoSuccesses: 840 });
+        neighborHoStats.push({ srcCellKey: sCells[1].cellKey, tgtCellKey: north.cellKey, periodDays: 7, hoAttempts: 920, hoSuccesses: 860 });
+      }
+    }
+  }
+
+  // Hourly 24h profiles (focused set for fast offline generation)
+  const sleepingNr = kind === 'faulty' ? nrList[2] : undefined;
+  const lockedNr = kind === 'faulty' ? nrList[4] : undefined;
+  const alarmedNr = kind === 'faulty' ? nrList[5] : undefined;
+  if (lockedNr) lockedNr.adminState = 'Locked';
+
+  const profileCells = [
+    ...cells.filter((c) => c.tech === '4G' && c.band === 'B20').slice(0, 18),
+    ...cells.filter((c) => c.tech === '4G' && c.band === 'B7').slice(0, 18),
+    ...cells.filter((c) => c.tech === '4G' && c.band === 'B3').slice(0, 18),
+    ...cells.filter((c) => c.tech === '5G').slice(0, 18),
+    ...cells.filter((c) => c.tech === '3G').slice(0, 12),
+  ];
+  for (const c of profileCells) {
+    for (let h = 0; h < 24; h++) {
+      const ts = `2026-12-30T${String(h).padStart(2, '0')}:00:00Z`;
+      const isNight = h <= 5 || h >= 22;
+      const basePrb = isNight ? 9 + (h % 4) : 42 + Math.sin((h - 6) / 16 * Math.PI) * 28;
+      const isZeroTail = (c === sleepingNr || c === lockedNr || c === alarmedNr) && h >= 19;
+      const isBusy3g = kind === 'faulty' && c.tech === '3G' && c.siteCode === 'DXB002';
+      hourlyProfiles.push({
+        cellKey: c.cellKey,
+        ts,
+        prbDlPct: isZeroTail ? 0 : Number(Math.max(4, Math.min(95, c.band === 'B20' ? basePrb * 0.72 : basePrb)).toFixed(1)),
+        rrcUsers: isZeroTail ? 0 : Math.max(1, Math.round(basePrb * 0.65)),
+        sgnbUsers: c.tech === '5G' ? (isZeroTail ? 0 : Math.max(1, Math.round(basePrb * 0.45))) : undefined,
+        trafficMb: isZeroTail ? 0 : Number((basePrb * 12).toFixed(1)),
+        rtwpDbm: c.tech === '3G' ? (isBusy3g ? -91.5 : -103.2) : undefined,
+        dlPowerPct: c.tech === '3G' ? (isBusy3g ? 86 : 42) : undefined,
+        codeUtilPct: c.tech === '3G' ? (isBusy3g ? 82 : 38) : undefined,
+      });
+    }
+  }
+
+  if (kind === 'faulty' && alarmedNr) {
+    alarms.push({
+      id: 'alm_nr_outage', cellKey: alarmedNr.cellKey, severity: 'critical',
+      title: 'RF Module Link Failure', startTs: '2026-12-30T18:30:00Z', active: true,
+    });
+  }
+  if (kind === 'faulty' && lockedNr) {
+    alarms.push({
+      id: 'alm_nr_maint', cellKey: lockedNr.cellKey, severity: 'warning',
+      title: 'Planned Maintenance Window', startTs: '2026-12-30T18:00:00Z', active: true, maintenanceFlag: true,
+    });
+  }
+
+  // Partial IPSec links so ANR_5G discovers uncovered gNBs
+  const nrNodes = [...new Set(nrList.map((c) => c.nodeKey))];
+  nrNodes.slice(0, Math.floor(nrNodes.length / 2)).forEach((nk, i) => {
+    transportLinks.push({
+      id: `tnl_demo_${i}`, srcNodeKey: nk, linkType: 'IPSEC',
+      localIp: `10.42.1.${10 + i}`, remoteIp: `10.42.99.${10 + i}`, subnet: '255.255.255.0',
+      vlanId: 2100, ipsecEnabled: true, ikeProfile: 'IKEv2_5G_CORP', tunnelStatus: 'up', source: 'demo',
+    });
+  });
+
+  // Baseline snapshot omits the last 2 cells so NCDO detects newly added cells
+  const baselineSnapshot: BaselineSnapshot = {
+    id: 'base_demo_prev',
+    label: 'Previous Week Dump (2026-12-23)',
+    capturedAt: '2026-12-23T04:00:00Z',
+    cells: cells.slice(0, Math.max(0, cells.length - (kind === 'faulty' ? 3 : 0))).map((c) => ({
+      siteKey: c.siteKey, cellKey: c.cellKey, cellName: c.cellName, tech: c.tech, band: c.band,
+      pciOrPscOrBcch: c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? c.gsm?.bcch ?? null,
+      rsi: c.lte?.rsi ?? c.nr?.rsi ?? null,
+      tacOrLac: c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? c.gsm?.lac ?? null,
+    })),
+  };
+
+  base.son = {
+    runs: {},
+    changeQueue: [],
+    transportLinks,
+    neighborHoStats,
+    hourlyProfiles,
+    alarms,
+    baselineSnapshot,
+    ascPool: { ...DEFAULT_ASC_POOL },
+  };
+
   return { ...runAnalysis(recorrelate(base, config), config), isDirty: false };
 }
 

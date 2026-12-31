@@ -459,7 +459,7 @@ export function extractDumpEntities(mos: ManagedObject[], dict: ParamDictEntry[]
     if (c.umts?.rncId) idx.set(`3G|${c.umts.rncId}:${c.umts.cid}`, c.cellKey);
   }
   for (const mo of mos) {
-    if (!['LNREL', 'NRREL', 'LNRELGNBCELL', 'ADJS'].includes(mo.class)) continue;
+    if (!['LNREL', 'NRREL', 'LNRELGNBCELL', 'ADJS', 'ADJI', 'ADJG'].includes(mo.class)) continue;
     const srcCellKey = keyByDn.get(mo.parentDn);
     if (!srcCellKey) continue;
     const p = mo.params;
@@ -467,17 +467,57 @@ export function extractDumpEntities(mos: ManagedObject[], dict: ParamDictEntry[]
     const srcRnc = parseDistName(mo.dn).RNC;
     const id = mo.class === 'LNREL' ? (p.ecgiAdjEnbId && p.ecgiLcrId ? `4G|${p.ecgiAdjEnbId}:${p.ecgiLcrId}` : '')
       : mo.class === 'ADJS' ? (p.AdjsCI ? `3G|${p.AdjsRNCid || srcRnc}:${p.AdjsCI}` : '')
+      : mo.class === 'ADJI' ? (p.AdjiCI ? `3G|${p.AdjiRNCid || srcRnc}:${p.AdjiCI}` : '')
+      : mo.class === 'ADJG' ? (p.AdjgCI ? `2G|${p.AdjgLAC || ''}:${p.AdjgCI}` : '')
       : (p.nrCellIdentity || p.nci) ? `5G|${p.nrCellIdentity || p.nci}` : (p.adjGnbId && p.lcrId ? `5G|${p.adjGnbId}:${p.lcrId}` : '');
     const ext = mo.class === 'LNREL' ? lnadjl.get(`${mo.parentDn.split('/LNCEL-')[0]}|${p.ecgiAdjEnbId}:${p.ecgiLcrId}`) : undefined;
     const ho = p.handoverAllowed;
+    const removeAllowedRaw = p.removeAllowed;
     dumpRelations.push({
       id: `rel:${mo.dn}`, srcCellKey, tgtCellKey: dnRef ? keyByDn.get(p[dnRef])! : idx.get(id) ?? null,
       tgtExternalId: id.split('|')[1] || (dnRef ? p[dnRef] : p.targetCellDn || p.tgtExternalId || mo.dn), type: mo.class as Relation['type'],
       blocked: ho !== undefined ? /^(forbidden|1|false)$/i.test(ho) : p.blocked === 'true' ? true : undefined,
+      hoAllowed: ho !== undefined ? !/^(forbidden|1|false)$/i.test(ho) : undefined,
+      removeAllowed: removeAllowedRaw !== undefined ? /^(true|1|allowed)$/i.test(removeAllowedRaw) : undefined,
       cioDb: num(p.cellIndOffNeigh), hoAttempts: num(p.hoAtt) ?? undefined, hoSuccesses: num(p.hoSucc) ?? undefined,
-      externalPci: num(ext?.params.phyCellId ?? p.phyCellId ?? p.physCellId ?? p.AdjsScrCode), externalTac: ext?.params.tac ?? p.tac ?? null,
-      externalCarrier: num(ext?.params.fDlEarfcn ?? p.earfcnDL ?? p.nrarfcn), source: 'dump',
+      externalPci: num(ext?.params.phyCellId ?? p.phyCellId ?? p.physCellId ?? p.AdjsScrCode ?? p.AdjiScrCode ?? p.AdjgBCC),
+      externalTac: ext?.params.tac ?? p.tac ?? p.AdjgLAC ?? null,
+      externalCarrier: num(ext?.params.fDlEarfcn ?? p.earfcnDL ?? p.nrarfcn ?? p.AdjiUARFCN ?? p.AdjgBCCH), source: 'dump',
     });
   }
   return { dumpCells, dumpRelations };
+}
+
+/** Extract X2/Xn/IPSec transport hints from Nokia RAML managed objects. */
+export function extractTransportLinks(mos: ManagedObject[]): import('../model/types').TransportLink[] {
+  const links: import('../model/types').TransportLink[] = [];
+  for (const mo of mos) {
+    if (!['LNADJ', 'LNADJGNB', 'NRADJGNB', 'IPSEC', 'IPNO', 'TNL', 'IKEP'].includes(mo.class)) continue;
+    const parts = parseDistName(mo.dn);
+    const mrbts = parts.MRBTS || parts.LNBTS || parts.NRBTS || '';
+    if (!mrbts) continue;
+    const p = mo.params;
+    const linkType = mo.class === 'IPSEC' || mo.class === 'IKEP' ? 'IPSEC'
+      : mo.class === 'LNADJGNB' ? 'X2'
+      : mo.class === 'NRADJGNB' ? 'Xn'
+      : mo.class === 'LNADJ' ? 'X2' : 'S1';
+    const remoteIp = p.cPlaneIpAddr || p.cPlaneIpAddress || p.remoteIpAddress || p.peerIpAddr || null;
+    const localIp = p.localIpAddr || p.ipAddress || null;
+    links.push({
+      id: `tnl:${mo.dn}`,
+      srcNodeKey: `NODE:${mrbts}`,
+      tgtNodeKey: p.adjEnbId ? `NODE:${p.adjEnbId}` : p.adjGnbId ? `NODE:${p.adjGnbId}` : null,
+      linkType,
+      localIp,
+      remoteIp,
+      subnet: p.netmask || p.subnetMask || null,
+      vlanId: p.vlanId !== undefined && p.vlanId !== '' && Number.isFinite(Number(p.vlanId)) ? Number(p.vlanId) : null,
+      ipsecEnabled: p.ipSecEnabled !== undefined ? /^(true|1|enabled)$/i.test(p.ipSecEnabled) : mo.class === 'IPSEC',
+      ikeProfile: p.ikeProfile || p.ipSecProfile || null,
+      tunnelStatus: p.tunnelState ? (/up|active|enabled/i.test(p.tunnelState) ? 'up' : 'down') : 'unknown',
+      certRef: p.certProfile || null,
+      source: 'dump',
+    });
+  }
+  return links;
 }

@@ -6,7 +6,8 @@ import { parseCsvBytes, type ParsedTable } from '../ingest/csv';
 import { readXlsxBytes } from '../ingest/xlsxCodec';
 import { exportKmzBytes, type KmlExportOptions } from '../export/kmlExporter';
 import { packProject } from '../core/project';
-import type { DumpMetadata, ManagedObject, ProjectState } from '../model/types';
+import { runSonFunction } from '../son/solvers';
+import type { DumpMetadata, ManagedObject, ProjectState, SonFunctionId } from '../model/types';
 
 /** All heavy work, callable from the worker or, as a fallback, on the page. */
 export const commands = {
@@ -82,6 +83,13 @@ export const commands = {
   async saveProject({ project, config, mode, password }: { project: ProjectState; config: RnisConfig; mode: 'full' | 'lite'; password?: string }, progress: Progress) {
     progress(0, 1, 'Packing the project');
     return packProject(project, config, { mode, password });
+  },
+
+  async runSon({ project, functionId, policy }: { project: ProjectState; functionId: SonFunctionId; policy: Record<string, string | number | boolean> }, progress: Progress) {
+    progress(0, 2, `Running SON: ${functionId}`);
+    const result = runSonFunction(project, functionId, policy);
+    progress(2, 2, 'Optimization complete');
+    return result;
   },
 };
 

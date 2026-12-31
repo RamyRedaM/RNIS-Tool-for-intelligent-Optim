@@ -21,6 +21,7 @@ import { CorrelationView } from './ui/views/CorrelationView';
 import { KpiAnalyticsView } from './ui/views/KpiAnalyticsView';
 import { ProblemAreasView } from './ui/views/ProblemAreasView';
 import { RuleAuditView } from './ui/views/RuleAuditView';
+import { SonView } from './ui/views/SonView';
 import { MapView } from './ui/views/MapView';
 import { Site360View } from './ui/views/Site360View';
 import { ExportCentreView } from './ui/views/ExportCentreView';
@@ -567,6 +568,17 @@ export default function App() {
               onSelectViolation={handleSelectViolation}
               onAddException={handleAddException}
               onRemoveException={handleRemoveException}
+            />
+          )}
+          {activeView === 'son' && (
+            <SonView
+              project={project}
+              run={run}
+              onUpdateProject={setProject}
+              onNavigate={setActiveView}
+              onSelectSite={handleSelectSite}
+              onSelectCell={handleSelectCell}
+              onNotify={showToast}
             />
           )}
           {activeView === 'map' && (
