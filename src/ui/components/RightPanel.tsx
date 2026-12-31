@@ -20,7 +20,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({ project, selection, onCl
   if (!cell && !site && !violation && !area) return null;
 
   const cellKpis = cell ? project.kpiSummaries.filter(k => k.cellKey === cell.cellKey) : [];
-  const cellVios = cell ? project.violations.filter(v => v.cells.includes(cell.cellKey)) : [];
+  const cellVios = cell ? project.violations.filter(v => !v.excepted && v.cells.includes(cell.cellKey)) : [];
 
   return (
     <aside className="w-80 shrink-0 border-l border-black/[0.08] dark:border-white/[0.1] bg-[#fbfbfd] dark:bg-[#161617] flex flex-col overflow-hidden">

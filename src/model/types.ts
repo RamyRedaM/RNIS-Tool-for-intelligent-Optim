@@ -218,6 +218,10 @@ export interface Cell {
   nr?: NrParams;
   umts?: UmtsParams;
   provenance: Record<string, Provenance>;
+  /** Live network parameters from the dump. The CSDB values stay untouched in lte/nr/umts. */
+  dumpLogical?: { lte?: LteParams; nr?: NrParams; umts?: UmtsParams; adminState?: Cell['adminState'] };
+  /** Parameter keys where the user chose "Keep CSDB", so the audit uses the CSDB value. */
+  keptCsdbKeys?: string[];
   taP95Km?: number | null;
   reselectionPriority?: number | null;
   /** Original CSDB vs Dump snapshot if correlated */
@@ -291,6 +295,7 @@ export interface CorrelationRecord {
   cellKey?: string;
   csdbCellName?: string;
   dumpCellName?: string;
+  dumpCellKey?: string;
   siteCode: string;
   mrbtsId?: string;
   tech: Tech;
@@ -330,6 +335,8 @@ export interface KpiCellSummary {
   wilsonLower?: number | null;
   wilsonUpper?: number | null;
   detectorHits: ('absolute' | 'relative' | 'statistical')[];
+  /** True when at least one ENABLED detector fired (Section 13.4). Areas and rule links use this. */
+  degraded?: boolean;
 }
 
 export interface WorstCellScore {
@@ -417,6 +424,9 @@ export interface RuleEvaluationSummary {
   totalScopeCount: number;
   notEvaluatedReason?: string;
   violationCount: number;
+  exceptedCount?: number;
+  /** Findings counted but not stored one by one, see MAX_STORED_PER_RULE. */
+  notListed?: number;
 }
 
 export interface RuleKpiLink {

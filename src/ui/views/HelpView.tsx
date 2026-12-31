@@ -19,7 +19,7 @@ export const HelpView: React.FC = () => {
             Help, Self-Test &amp; Rule Reference
           </h1>
           <p className="text-[13px] text-[#6e6e73] dark:text-[#a1a1a6]">
-            All data stays strictly on this machine. Project files are unencrypted unless a password is set in Export Centre.
+            All data stays strictly on this machine. Project files are not encrypted unless you set a password in the Export Centre. LTE-IDL-002 and NR-TDD-002 from the specification are not built yet.
           </p>
         </div>
         <button

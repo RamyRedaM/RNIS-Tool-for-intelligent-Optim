@@ -1,8 +1,8 @@
 import { StreamingXmlTokenizer } from './xmlTokenizer';
-import type { ManagedObject, DumpCensusClass, DumpMetadata, Issue, ParamMappingEntry, Cell, Relation, Tech } from '../model/types';
-import { DEFAULT_PARAM_DICTIONARY_NOKIA, type ParamDictEntry } from '../config/defaults';
-import { uid, safeSet, createSafeDict } from '../core/security';
-import { earfcnToFreqMHz, nrArfcnToFreqMHz, gscnToFreqMHz, zczcToNcs } from '../model/bands';
+import type { ManagedObject, DumpCensusClass, DumpMetadata, Issue, ParamMappingEntry, Cell, Relation } from '../model/types';
+import { DEFAULT_CONFIG, DEFAULT_PARAM_DICTIONARY_NOKIA, type ParamDictCandidate, type ParamDictEntry, type RnisConfig } from '../config/defaults';
+import { uid, safeSet, createSafeDict, isSafeKey } from '../core/security';
+import { earfcnToFreqMHz, nrArfcnCandidateBands, nrArfcnToFreqMHz, gscnToFreqMHz, zczcToNcs } from '../model/bands';
 import { computeEci, computeNciString, computeUtranCellId, normalizeState } from '../model/identifiers';
 
 /**
@@ -61,211 +61,165 @@ export function parentDistName(dn: string): string {
   return idx > 0 ? dn.slice(0, idx) : '';
 }
 
-/**
- * Pass 1: Census pass — counts objects per class, versions, cmData type, dateTime.
- * Accepts arbitrary chunk size (for testing random-chunk invariance!).
- */
-export function runRamlCensus(xmlText: string, fileName: string, byteSize: number, chunkSize = 4 * 1024 * 1024): DumpMetadata {
-  const classCounts = new Map<string, { fullClass: string; count: number; versions: Set<string> }>();
-  const swVersions = new Set<string>();
-  const malformedOffsets: number[] = [];
-  const warnings: Issue[] = [];
-  let cmDataType = 'actual';
-  let dateTime = '';
-  let totalObjects = 0;
+/** Pass 1: counts objects per class, versions, cmData type and date. Feed it text in chunks of any size. */
+export class RamlCensus {
+  private classCounts = new Map<string, { fullClass: string; count: number; versions: Set<string> }>();
+  private swVersions = new Set<string>();
+  private malformedOffsets: number[] = [];
+  private warnings: Issue[] = [];
+  private cmDataType = 'actual';
+  private dateTime = '';
+  private ramlVersion = '2.0';
+  private sawRaml = false;
+  private totalObjects = 0;
+  private chars = 0;
+  private tok: StreamingXmlTokenizer;
 
-  const tok = new StreamingXmlTokenizer((ev) => {
-    if (ev.type === 'malformed') {
-      malformedOffsets.push(ev.offset);
-      warnings.push({
-        severity: 'warn',
-        code: 'XML_MALFORMED',
-        message: `Recovered from malformed XML near byte offset ${ev.offset}.`,
-        source: { file: fileName, byteOffset: ev.offset },
-      });
-      return;
-    }
-    if ((ev.type === 'open' || ev.type === 'self') && ev.name === 'cmData' && ev.attrs) {
-      cmDataType = ev.attrs.type || 'actual';
-      if (cmDataType.toLowerCase() !== 'actual') {
-        warnings.push({
-          severity: 'warn',
-          code: 'RAML_PLAN_FILE',
-          message: `cmData type is "${cmDataType}" (expected "actual"). This looks like a plan file, not live network data.`,
-          source: { file: fileName },
-        });
+  constructor(private fileName: string) {
+    this.tok = new StreamingXmlTokenizer((ev) => {
+      if (ev.type === 'malformed') {
+        this.malformedOffsets.push(ev.offset);
+        if (this.warnings.length < 200) this.warnings.push({ severity: 'warn', code: 'XML_MALFORMED', message: `Recovered from malformed XML near character ${ev.offset}.`, source: { file: fileName, byteOffset: ev.offset } });
+        return;
       }
-    }
-    if ((ev.type === 'open' || ev.type === 'self') && ev.name === 'log' && ev.attrs?.dateTime) {
-      dateTime = ev.attrs.dateTime;
-    }
-    if ((ev.type === 'open' || ev.type === 'self') && ev.name === 'managedObject' && ev.attrs) {
-      totalObjects++;
-      const fullClass = ev.attrs.class || 'UNKNOWN';
-      const short = shortClassName(fullClass);
-      const version = ev.attrs.version || '';
-      if (version) swVersions.add(version);
-      let entry = classCounts.get(short);
-      if (!entry) {
-        entry = { fullClass, count: 0, versions: new Set() };
-        classCounts.set(short, entry);
-      }
-      entry.count++;
-      if (version) entry.versions.add(version);
-    }
-  });
-
-  for (let i = 0; i < xmlText.length; i += chunkSize) {
-    tok.push(xmlText.slice(i, i + chunkSize));
-  }
-  tok.end();
-
-  const classes: DumpCensusClass[] = [...classCounts.entries()].map(([className, info]) => ({
-    className,
-    fullClass: info.fullClass,
-    count: info.count,
-    loaded: false,
-    versions: [...info.versions],
-    category: classifyObjectClass(className),
-  })).sort((a, b) => b.count - a.count);
-
-  return {
-    dumpId: uid('dump'),
-    fileName,
-    vendor: 'nokia',
-    format: 'RAML 2.0',
-    cmDataType,
-    dateTime,
-    swVersions: [...swVersions],
-    byteSize,
-    classes,
-    totalObjects,
-    malformedOffsets,
-    warnings,
-  };
-}
-
-/**
- * Pass 2: Load pass — streams selected classes into ManagedObject array.
- */
-export function loadRamlObjects(
-  xmlText: string,
-  dumpId: string,
-  selectedClasses?: Set<string>,
-  chunkSize = 4 * 1024 * 1024
-): { mos: ManagedObject[]; malformedOffsets: number[] } {
-  const mos: ManagedObject[] = [];
-  const malformedOffsets: number[] = [];
-
-  let currentMo: ManagedObject | null = null;
-  let currentParamName: string | null = null;
-  let currentListName: string | null = null;
-  let currentItem: Record<string, string> | null = null;
-  let currentText = '';
-
-  const tok = new StreamingXmlTokenizer((ev) => {
-    if (ev.type === 'malformed') {
-      malformedOffsets.push(ev.offset);
-      return;
-    }
-
-    if (ev.type === 'open' || ev.type === 'self') {
-      if (ev.name === 'managedObject' && ev.attrs) {
+      if ((ev.type !== 'open' && ev.type !== 'self') || !ev.attrs) return;
+      if (ev.name === 'raml') { this.sawRaml = true; this.ramlVersion = ev.attrs.version || '2.0'; }
+      else if (ev.name === 'cmData') {
+        this.cmDataType = ev.attrs.type || 'actual';
+        if (this.cmDataType.toLowerCase() !== 'actual') {
+          this.warnings.push({ severity: 'warn', code: 'RAML_PLAN_FILE', message: `cmData type is "${this.cmDataType}" (expected "actual"). This looks like a plan file, not live network data.`, source: { file: fileName } });
+        }
+      } else if (ev.name === 'log' && ev.attrs.dateTime) this.dateTime = ev.attrs.dateTime;
+      else if (ev.name === 'managedObject') {
+        this.totalObjects++;
         const fullClass = ev.attrs.class || 'UNKNOWN';
         const short = shortClassName(fullClass);
-        if (!selectedClasses || selectedClasses.has(short) || selectedClasses.has(fullClass)) {
-          const dn = ev.attrs.distName || '';
-          currentMo = {
-            class: short,
-            fullClass,
-            version: ev.attrs.version || '',
-            dn,
-            parentDn: parentDistName(dn),
-            params: createSafeDict(),
-            lists: createSafeDict(),
-            dumpId,
-          };
-          if (ev.type === 'self') {
-            mos.push(currentMo);
-            currentMo = null;
-          }
-        } else {
-          currentMo = null;
-        }
-      } else if (currentMo && ev.name === 'list' && ev.attrs?.name) {
-        currentListName = ev.attrs.name;
-        if (!currentMo.lists[currentListName]) currentMo.lists[currentListName] = [];
-      } else if (currentMo && currentListName && ev.name === 'item') {
-        currentItem = createSafeDict();
-      } else if (currentMo && ev.name === 'p') {
-        currentParamName = ev.attrs?.name || '_val';
-        currentText = '';
+        const version = ev.attrs.version || '';
+        if (version) this.swVersions.add(version);
+        let entry = this.classCounts.get(short);
+        if (!entry) { entry = { fullClass, count: 0, versions: new Set() }; this.classCounts.set(short, entry); }
+        entry.count++;
+        if (version) entry.versions.add(version);
       }
-      return;
-    }
-
-    if (ev.type === 'text' && currentParamName !== null) {
-      currentText += ev.text || '';
-      return;
-    }
-
-    if (ev.type === 'close') {
-      if (ev.name === 'p' && currentMo && currentParamName !== null) {
-        const val = currentText.trim();
-        if (currentItem) {
-          safeSet(currentItem, currentParamName, val);
-        } else if (currentListName) {
-          const arrItem: Record<string, string> = createSafeDict();
-          safeSet(arrItem, currentParamName, val);
-          currentMo.lists[currentListName].push(arrItem);
-        } else {
-          safeSet(currentMo.params, currentParamName, val);
-        }
-        currentParamName = null;
-        currentText = '';
-      } else if (ev.name === 'item' && currentMo && currentListName && currentItem) {
-        currentMo.lists[currentListName].push(currentItem);
-        currentItem = null;
-      } else if (ev.name === 'list') {
-        currentListName = null;
-        currentItem = null;
-      } else if (ev.name === 'managedObject' && currentMo) {
-        mos.push(currentMo);
-        currentMo = null;
-      }
-    }
-  });
-
-  for (let i = 0; i < xmlText.length; i += chunkSize) {
-    tok.push(xmlText.slice(i, i + chunkSize));
+    });
   }
-  tok.end();
 
-  return { mos, malformedOffsets };
+  push(chunk: string): void { this.chars += chunk.length; this.tok.push(chunk); }
+
+  finish(byteSize?: number): DumpMetadata {
+    this.tok.end();
+    if (this.totalObjects === 0) {
+      this.warnings.push({ severity: 'error', code: 'RAML_EMPTY', message: this.sawRaml ? 'The file is RAML but contains no managed objects.' : 'This is not a Nokia RAML export: no managedObject elements were found.', source: { file: this.fileName } });
+    }
+    return {
+      dumpId: uid('dump'), fileName: this.fileName, vendor: 'nokia', format: `RAML ${this.ramlVersion}`,
+      cmDataType: this.cmDataType, dateTime: this.dateTime, swVersions: [...this.swVersions], byteSize: byteSize ?? this.chars,
+      classes: [...this.classCounts.entries()].map(([className, info]) => ({
+        className, fullClass: info.fullClass, count: info.count, loaded: false, versions: [...info.versions], category: classifyObjectClass(className),
+      })).sort((x, y) => y.count - x.count),
+      totalObjects: this.totalObjects, malformedOffsets: this.malformedOffsets, warnings: this.warnings,
+    };
+  }
 }
 
-/** Merge multiple dumps by DN (newest dateTime wins, older kept in warnings/conflict list) */
+/** Pass 2: collects the selected classes as ManagedObjects. */
+export class RamlLoader {
+  mos: ManagedObject[] = [];
+  malformedOffsets: number[] = [];
+  private mo: ManagedObject | null = null;
+  private param: string | null = null;
+  private list: string | null = null;
+  private item: Record<string, string> | null = null;
+  private text = '';
+  private tok: StreamingXmlTokenizer;
+
+  constructor(dumpId: string, selected?: Set<string>) {
+    const resetInner = () => { this.param = null; this.list = null; this.item = null; this.text = ''; };
+    const setValue = (name: string, val: string) => {
+      if (!this.mo) return;
+      if (this.item) safeSet(this.item, name, val);
+      else if (this.list) { const o: Record<string, string> = createSafeDict(); safeSet(o, name, val); this.mo.lists[this.list].push(o); }
+      else safeSet(this.mo.params, name, val);
+    };
+    this.tok = new StreamingXmlTokenizer((ev) => {
+      if (ev.type === 'malformed') { this.malformedOffsets.push(ev.offset); return; }
+      if (ev.type === 'text') { if (this.param !== null) this.text += ev.text || ''; return; }
+      const self = ev.type === 'self';
+      if (ev.type === 'open' || self) {
+        if (ev.name === 'managedObject') {
+          // A damaged object must never leak its open list or parameter into the next one
+          resetInner();
+          this.mo = null;
+          const fullClass = ev.attrs?.class || 'UNKNOWN';
+          const short = shortClassName(fullClass);
+          if (selected && !selected.has(short) && !selected.has(fullClass)) return;
+          const dn = ev.attrs?.distName || '';
+          const mo: ManagedObject = { class: short, fullClass, version: ev.attrs?.version || '', dn, parentDn: parentDistName(dn), params: createSafeDict(), lists: createSafeDict(), dumpId };
+          if (self) this.mos.push(mo); else this.mo = mo;
+        } else if (!this.mo) return;
+        else if (ev.name === 'list' && ev.attrs?.name && isSafeKey(ev.attrs.name)) {
+          if (!this.mo.lists[ev.attrs.name]) this.mo.lists[ev.attrs.name] = [];
+          // <list name="x"/> is empty. It must not capture the parameters that follow it.
+          if (!self) this.list = ev.attrs.name;
+        } else if (ev.name === 'item' && this.list) {
+          if (self) this.mo.lists[this.list].push(createSafeDict()); else this.item = createSafeDict();
+        } else if (ev.name === 'p') {
+          if (self) setValue(ev.attrs?.name || '_val', '');
+          else { this.param = ev.attrs?.name || '_val'; this.text = ''; }
+        }
+        return;
+      }
+      // close
+      if (ev.name === 'p' && this.param !== null) { setValue(this.param, this.text.trim()); this.param = null; this.text = ''; }
+      else if (ev.name === 'item' && this.mo && this.list && this.item) { this.mo.lists[this.list].push(this.item); this.item = null; }
+      else if (ev.name === 'list') { this.list = null; this.item = null; }
+      else if (ev.name === 'managedObject' && this.mo) { this.mos.push(this.mo); this.mo = null; resetInner(); }
+    });
+  }
+
+  push(chunk: string): void { this.tok.push(chunk); }
+  finish(): { mos: ManagedObject[]; malformedOffsets: number[] } { this.tok.end(); return { mos: this.mos, malformedOffsets: this.malformedOffsets }; }
+}
+
+/** Convenience wrappers for text already in memory. */
+export function runRamlCensus(xmlText: string, fileName: string, byteSize: number, chunkSize = 4 * 1024 * 1024): DumpMetadata {
+  const c = new RamlCensus(fileName);
+  for (let i = 0; i < xmlText.length; i += chunkSize) c.push(xmlText.slice(i, i + chunkSize));
+  return c.finish(byteSize);
+}
+
+export function loadRamlObjects(xmlText: string, dumpId: string, selectedClasses?: Set<string>, chunkSize = 4 * 1024 * 1024): { mos: ManagedObject[]; malformedOffsets: number[] } {
+  const l = new RamlLoader(dumpId, selectedClasses);
+  for (let i = 0; i < xmlText.length; i += chunkSize) l.push(xmlText.slice(i, i + chunkSize));
+  return l.finish();
+}
+
+/** Merge dumps by DN. The newest dump date wins, whatever order the files were imported in. */
 export function mergeManagedObjects(
   existing: ManagedObject[],
-  incoming: ManagedObject[]
+  incoming: ManagedObject[],
+  dumpDates: Record<string, string> = {}
 ): { merged: ManagedObject[]; conflicts: Issue[] } {
   const byDn = new Map<string, ManagedObject>();
   const conflicts: Issue[] = [];
   for (const mo of existing) byDn.set(mo.dn, mo);
   for (const mo of incoming) {
     const prev = byDn.get(mo.dn);
+    const prevTs = prev ? Date.parse(dumpDates[prev.dumpId] || '') : NaN;
+    const newTs = Date.parse(dumpDates[mo.dumpId] || '');
+    const incomingWins = !prev || !(prevTs > newTs);
     if (prev) {
       const changedKeys = Object.keys(mo.params).filter(k => prev.params[k] !== undefined && prev.params[k] !== mo.params[k]);
-      if (changedKeys.length > 0) {
+      if (changedKeys.length > 0 && conflicts.length < 1000) {
         conflicts.push({
           severity: 'info',
           code: 'MO_DN_OVERRIDE',
-          message: `DN ${mo.dn} updated by newer dump (${changedKeys.length} changed params: ${changedKeys.slice(0, 4).join(', ')}).`,
+          message: `${mo.dn}: ${changedKeys.length} parameter(s) differ between dumps (${changedKeys.slice(0, 4).join(', ')}). Kept the ${incomingWins ? 'newly imported' : 'already loaded, newer'} values.`,
           source: { file: mo.dumpId, path: mo.dn },
         });
       }
     }
-    byDn.set(mo.dn, mo);
+    if (incomingWins) byDn.set(mo.dn, mo);
   }
   return { merged: [...byDn.values()], conflicts };
 }
@@ -295,10 +249,7 @@ export function buildParamResolver(mos: ManagedObject[], dict: ParamDictEntry[] 
         bestTotal = classMos.length;
         bestCand = c;
         sampleRaw = withVal.slice(0, 3).map(m => m.params[c.param]);
-        sampleConverted = sampleRaw.map(r => {
-          const n = Number(r);
-          return Number.isFinite(n) ? String(Number((n * c.scale + c.offset).toFixed(2))) : r;
-        });
+        sampleConverted = sampleRaw.map(r => String(convertRaw(r, c) ?? r));
         if (entry.plausibleMin !== undefined && entry.plausibleMax !== undefined && sampleConverted.length > 0) {
           plausible = sampleConverted.every(v => {
             const n = Number(v);
@@ -326,281 +277,207 @@ export function buildParamResolver(mos: ManagedObject[], dict: ParamDictEntry[] 
   });
 }
 
+/** Raw dump value to engineering value, using the editable dictionary entry. */
+export function convertRaw(raw: string | undefined, c: ParamDictCandidate): number | string | null {
+  if (raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return c.enumMap?.[raw] ?? raw;
+  if (c.enumMap && raw in c.enumMap) { const e = Number(c.enumMap[raw]); return Number.isFinite(e) ? e : c.enumMap[raw]; }
+  // 14 is the usual code for 1.4 MHz and is not a real bandwidth in MHz
+  if (c.engineeringUpTo !== undefined && n <= c.engineeringUpTo && !(n === 14 && /chbw/i.test(c.param))) return n;
+  // RSRP thresholds: a negative raw value is already in dBm
+  if (c.offset < 0 && n < 0) return n;
+  return Number((n * c.scale + c.offset).toFixed(3));
+}
+
 /**
- * Extract canonical dump cells and relations from Nokia RAML ManagedObjects,
- * resolving parent/child classes (LNCEL -> LNCEL_FDD/TDD) and DN references (NRCELL -> trackingAreaDN).
+ * Extract canonical dump cells and relations. Every radio parameter goes through the editable dictionary,
+ * so changing a class, name, scale or offset in Settings changes the result.
  */
-export function extractDumpEntities(mos: ManagedObject[]): { dumpCells: Cell[]; dumpRelations: Relation[] } {
+export function extractDumpEntities(mos: ManagedObject[], dict: ParamDictEntry[] = DEFAULT_PARAM_DICTIONARY_NOKIA, config: RnisConfig = DEFAULT_CONFIG): { dumpCells: Cell[]; dumpRelations: Relation[] } {
   const byDn = new Map<string, ManagedObject>();
   const childrenByParent = new Map<string, ManagedObject[]>();
   for (const mo of mos) {
     byDn.set(mo.dn, mo);
-    const list = childrenByParent.get(mo.parentDn) || [];
-    list.push(mo);
-    childrenByParent.set(mo.parentDn, list);
+    const list = childrenByParent.get(mo.parentDn);
+    if (list) list.push(mo); else childrenByParent.set(mo.parentDn, [mo]);
   }
+  const entry = new Map(dict.map(d => [d.field, d]));
 
   const num = (v?: string): number | null => {
     if (v === undefined || v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
   };
-
-  const dumpCells: Cell[] = [];
-  const dumpRelations: Relation[] = [];
-
-  for (const mo of mos) {
-    const parts = parseDistName(mo.dn);
-
-    // 4G LNCEL
-    if (mo.class === 'LNCEL') {
-      const children = childrenByParent.get(mo.dn) || [];
-      const fdd = children.find(c => c.class === 'LNCEL_FDD');
-      const tdd = children.find(c => c.class === 'LNCEL_TDD');
-      const mrbtsId = parts.MRBTS || '';
-      const enbId = parts.LNBTS || mrbtsId;
-      const lcrId = mo.params.lcrId || mo.params.eutraCelId || parts.LNCEL || '';
-      const earfcnDl = num(fdd?.params.earfcnDL ?? tdd?.params.earfcn ?? mo.params.earfcnDL);
-      const bandInfo = earfcnDl !== null ? earfcnToFreqMHz(earfcnDl) : null;
-      const zczc = num(fdd?.params.prachCS ?? tdd?.params.prachCS ?? mo.params.prachCS);
-      const bwRaw = num(fdd?.params.dlChBw ?? tdd?.params.chBw);
-      const dlBwMHz = bwRaw !== null ? (bwRaw > 25 ? bwRaw * 0.1 : bwRaw) : null;
-      const pMaxRaw = num(mo.params.pMax);
-      const pMaxDbm = pMaxRaw !== null ? (pMaxRaw > 100 ? pMaxRaw * 0.1 : pMaxRaw) : null;
-      const t1Raw = num(mo.params.threshold1);
-      const t2Raw = num(mo.params.threshold2InterFreq);
-      const a3Raw = num(mo.params.a3Offset);
-      const hysRaw = num(mo.params.hysA3Offset);
-      const cellName = mo.params.cellName || mo.params.name || `LNCEL_${mrbtsId}_${lcrId}`;
-      const eci = enbId && lcrId ? String(computeEci(enbId, lcrId)) : undefined;
-
-      dumpCells.push({
-        cellKey: `DUMP:4G:${mrbtsId}:${lcrId}`,
-        nodeKey: `NODE:${mrbtsId}`,
-        siteKey: '',
-        sectorKey: '',
-        tech: '4G',
-        cellName,
-        localCellId: lcrId,
-        band: bandInfo?.band || 'B3',
-        carrierLabel: bandInfo?.band || 'LTE',
-        adminState: normalizeState(mo.params.administrativeState),
-        operState: mo.params.operationalState === 'disabled' ? 'Disabled' : 'Enabled',
-        plmnList: [],
-        azimuthDeg: null,
-        isOmni: false,
-        isIndoor: false,
-        beamwidthDeg: 65,
-        mechTiltDeg: null,
-        elecTiltDeg: null,
-        totalTiltDeg: null,
-        heightAglM: null,
-        antennaModel: '',
-        mrbtsId,
-        siteCode: '',
-        lat: null,
-        lon: null,
-        cluster: '',
-        region: '',
-        city: '',
-        siteType: 'macro',
-        source: 'dump',
-        lte: {
-          eci,
-          enbId,
-          pci: num(mo.params.phyCellId),
-          earfcnDl,
-          dlFreqMHz: bandInfo?.freqMHz ?? null,
-          duplex: tdd ? 'TDD' : 'FDD',
-          dlBwMHz,
-          tac: mo.params.tac || null,
-          rsi: num(fdd?.params.rootSeqIndex ?? tdd?.params.rootSeqIndex ?? mo.params.rootSeqIndex),
-          zczc,
-          ncs: zczc !== null ? zczcToNcs(zczc, 839) : null,
-          highSpeedFlag: (fdd?.params.prachHsFlag ?? mo.params.prachHsFlag) === 'true' ? true : (fdd?.params.prachHsFlag === 'false' ? false : null),
-          prachConfigIndex: num(fdd?.params.prachConfIndex ?? tdd?.params.prachConfIndex),
-          prachFreqOffset: num(fdd?.params.prachFreqOff ?? tdd?.params.prachFreqOff),
-          antennaPorts: num(mo.params.dlMimoMode) === 4 ? 2 : (num(mo.params.antennaPorts) ?? 2),
-          pMaxDbm,
-          tddConfig: num(tdd?.params.subframeAssignment),
-          tddSpecialSf: num(tdd?.params.specialSubframePattern),
-          a1ThresholdDbm: t1Raw !== null ? (t1Raw >= 0 ? t1Raw - 140 : t1Raw) : null,
-          a2ThresholdDbm: t2Raw !== null ? (t2Raw >= 0 ? t2Raw - 140 : t2Raw) : null,
-          a3OffsetDb: a3Raw !== null ? a3Raw * 0.5 : null,
-          hysA3Db: hysRaw !== null ? hysRaw * 0.5 : null,
-          a3TttMs: num(mo.params.a3TimeToTrigger),
-          plannedRadiusKm: num(mo.params.cellRange) ? Number(mo.params.cellRange) / 1000 : null,
-          anrActive: mo.params.anrActive === 'true',
-        },
-        provenance: { dump: { file: mo.dumpId, path: mo.dn, importVersion: 1 } },
-      });
-    }
-
-    // 5G NRCELL
-    if (mo.class === 'NRCELL') {
-      const mrbtsId = parts.MRBTS || '';
-      const gnbId = parts.NRBTS || mrbtsId;
-      const lcrId = mo.params.lcrId || parts.NRCELL || '';
-      const arfcnDl = num(mo.params.nrarfcn ?? mo.params.nrarfcnDl);
-      const gscnRaw = num(mo.params.gscn);
-      const gscnAuto = gscnRaw === -1 || mo.params.gscn === 'auto';
-      const gscnInfo = !gscnAuto && gscnRaw !== null ? gscnToFreqMHz(gscnRaw) : null;
-      // Follow trackingAreaDN reference if fiveGsTac is missing
-      let tac = mo.params.fiveGsTac || null;
-      if (!tac && mo.params.trackingAreaDN) {
-        const taMo = byDn.get(mo.params.trackingAreaDN);
-        if (taMo?.params.fiveGsTac || taMo?.params.trackingAreaId) {
-          tac = taMo.params.fiveGsTac || taMo.params.trackingAreaId;
+  /** First dictionary candidate with a value, searched on the object itself, its children, then linked objects. */
+  const get = (field: string, scope: ManagedObject[]): number | string | null => {
+    for (const c of entry.get(field)?.candidates ?? []) {
+      for (const m of scope) {
+        if (m.class !== c.class) continue;
+        const raw = m.params[c.param] ?? m.params[Object.keys(m.params).find(k => k.toLowerCase() === c.param.toLowerCase()) ?? ''];
+        if (raw === undefined || raw === '') continue;
+        // Some values are stored in another object and referenced by its DN
+        if (/DN$/.test(c.param) || raw.startsWith('PLMN-')) {
+          const target = byDn.get(raw);
+          const v = target && (target.params.fiveGsTac || target.params.trackingAreaId || target.params.tac);
+          if (v) return convertRaw(v, { ...c, scale: 1, offset: 0 });
+          continue;
         }
+        return convertRaw(raw, c);
       }
-      const gnbLen = num(byDn.get(parentDistName(mo.dn))?.params.gNBIdLength) ?? 22;
-      const nci = gnbId && lcrId ? computeNciString(gnbId, gnbLen, lcrId) : undefined;
-      const cellName = mo.params.cellName || mo.params.name || `NRCELL_${mrbtsId}_${lcrId}`;
-      const nrGrp = mo.params.nrCellGrpDN ? byDn.get(mo.params.nrCellGrpDN) : undefined;
-      const zczc = num(mo.params.prachCS);
-      const seqLen = (num(mo.params.prachSeqLength) === 839 ? 839 : 139) as 139 | 839;
-
-      dumpCells.push({
-        cellKey: `DUMP:5G:${mrbtsId}:${lcrId}`,
-        nodeKey: `NODE:${mrbtsId}`,
-        siteKey: '',
-        sectorKey: '',
-        tech: '5G',
-        cellName,
-        localCellId: lcrId,
-        band: mo.params.freqBand || 'n78',
-        carrierLabel: mo.params.freqBand || 'n78',
-        adminState: normalizeState(mo.params.administrativeState),
-        operState: mo.params.operationalState === 'disabled' ? 'Disabled' : 'Enabled',
-        plmnList: [],
-        azimuthDeg: null,
-        isOmni: false,
-        isIndoor: false,
-        beamwidthDeg: 65,
-        mechTiltDeg: null,
-        elecTiltDeg: null,
-        totalTiltDeg: null,
-        heightAglM: null,
-        antennaModel: '',
-        mrbtsId,
-        siteCode: '',
-        lat: null,
-        lon: null,
-        cluster: '',
-        region: '',
-        city: '',
-        siteType: 'macro',
-        source: 'dump',
-        nr: {
-          nci,
-          gnbId,
-          gnbIdLength: gnbLen,
-          pci: num(mo.params.physCellId),
-          arfcnDl,
-          dlFreqMHz: arfcnDl !== null ? nrArfcnToFreqMHz(arfcnDl) : null,
-          ssbArfcn: gscnInfo?.ssbArfcn ?? num(mo.params.ssbArfcn),
-          gscn: gscnAuto ? null : gscnRaw,
-          gscnAuto,
-          scsKHz: num(mo.params.scs) ?? 30,
-          ssbScsKHz: num(mo.params.ssbScs) ?? 30,
-          duplex: mo.params.duplex === 'FDD' ? 'FDD' : 'TDD',
-          bwMHz: num(mo.params.chBw),
-          tac,
-          rsi: num(mo.params.prachRootSequenceIndex),
-          prachSeqLength: seqLen,
-          zczc,
-          ncs: zczc !== null ? zczcToNcs(zczc, seqLen) : null,
-          prachConfigIndex: num(mo.params.prachConfigurationIndex),
-          msg1FreqStart: num(mo.params.msg1FrequencyStart),
-          ssbPeriodMs: num(nrGrp?.params.ssBurstSetPeriod ?? mo.params.ssBurstSetPeriod),
-          ssbCount: num(nrGrp?.params.numberOfTransmittedSsBlocks ?? mo.params.ssbCount),
-          tddPattern: mo.params.tddPattern || null,
-          frameOffset: num(mo.params.frameOffset),
-          deployment: (mo.params.deployment as 'NSA' | 'SA' | 'both') || 'NSA',
-          pMaxDbm: num(mo.params.pMax),
-        },
-        provenance: { dump: { file: mo.dumpId, path: mo.dn, importVersion: 1 } },
-      });
     }
+    return null;
+  };
+  const getNum = (f: string, s: ManagedObject[]): number | null => { const v = get(f, s); return typeof v === 'number' ? v : null; };
+  const getStr = (f: string, s: ManagedObject[]): string | null => { const v = get(f, s); return v === null ? null : String(v); };
 
-    // 3G WCEL
-    if (mo.class === 'WCEL') {
-      const rncId = parts.RNC || '';
-      const wbtsId = parts.WBTS || '';
-      const cid = mo.params.CId || parts.WCEL || '';
-      const utranId = rncId && cid ? String(computeUtranCellId(rncId, cid)) : undefined;
-      dumpCells.push({
-        cellKey: `DUMP:3G:${wbtsId}:${cid}`,
-        nodeKey: `NODE:WBTS_${wbtsId}`,
-        siteKey: '',
-        sectorKey: '',
-        tech: '3G',
-        cellName: mo.params.name || `WCEL_${wbtsId}_${cid}`,
-        localCellId: cid,
-        band: num(mo.params.UARFCN) && Number(mo.params.UARFCN) < 4000 ? 'U900' : 'U2100',
-        carrierLabel: num(mo.params.UARFCN) && Number(mo.params.UARFCN) < 4000 ? 'U900' : 'U2100',
-        adminState: normalizeState(mo.params.AdminCellState),
-        operState: 'Enabled',
-        plmnList: [],
-        azimuthDeg: null,
-        isOmni: false,
-        isIndoor: false,
-        beamwidthDeg: 65,
-        mechTiltDeg: null,
-        elecTiltDeg: null,
-        totalTiltDeg: null,
-        heightAglM: null,
-        antennaModel: '',
-        wbtsId,
-        siteCode: '',
-        lat: null,
-        lon: null,
-        cluster: '',
-        region: '',
-        city: '',
-        siteType: 'macro',
-        source: 'dump',
-        umts: {
-          cid,
-          rncId,
-          utranCellId: utranId,
-          psc: num(mo.params.PriScrCode),
-          uarfcnDl: num(mo.params.UARFCN),
-          lac: mo.params.LAC || null,
-          rac: mo.params.RAC || null,
-          sac: mo.params.SAC || null,
-          cpichDbm: num(mo.params.PtxPrimaryCPICH) ? Number(mo.params.PtxPrimaryCPICH) * 0.1 : null,
-        },
-        provenance: { dump: { file: mo.dumpId, path: mo.dn, importVersion: 1 } },
-      });
-    }
-
-    // Relations (LNREL, NRREL, LNRELGNBCELL, ADJS)
-    if (mo.class === 'LNREL' || mo.class === 'NRREL' || mo.class === 'LNRELGNBCELL' || mo.class === 'ADJS') {
-      const parent = mo.parentDn;
-      const pParts = parseDistName(parent);
-      const srcKey = mo.class === 'NRREL'
-        ? `DUMP:5G:${pParts.MRBTS}:${pParts.NRCELL}`
-        : mo.class === 'ADJS'
-          ? `DUMP:3G:${pParts.WBTS}:${pParts.WCEL}`
-          : `DUMP:4G:${pParts.MRBTS}:${pParts.LNCEL}`;
-      dumpRelations.push({
-        id: uid('rel'),
-        srcCellKey: srcKey,
-        tgtCellKey: null,
-        tgtExternalId: mo.params.ecgiAdjEnbId ? `${mo.params.ecgiAdjEnbId}:${mo.params.ecgiLcrId}` : (mo.params.targetCellDn || mo.params.tgtExternalId || mo.dn),
-        type: mo.class as Relation['type'],
-        blocked: mo.params.handoverAllowed === 'forbidden' || mo.params.blocked === 'true',
-        cioDb: num(mo.params.cellIndOffNeigh),
-        hoAttempts: num(mo.params.hoAtt) ?? undefined,
-        hoSuccesses: num(mo.params.hoSucc) ?? undefined,
-        externalPci: num(mo.params.phyCellId ?? mo.params.physCellId),
-        externalTac: mo.params.tac || null,
-        externalCarrier: num(mo.params.earfcnDL ?? mo.params.nrarfcn),
-        source: 'dump',
-      });
+  // NR cell groups are linked to cells by a DN on the cell or by a list on the group
+  const groupByCell = new Map<string, ManagedObject>();
+  for (const g of mos) {
+    if (g.class !== 'NRCELLGRP') continue;
+    for (const it of g.lists.nrCellList ?? []) {
+      const id = Object.values(it)[0];
+      if (id) groupByCell.set(id.startsWith('PLMN-') ? id : `${g.parentDn}/NRCELL-${id}`, g);
     }
   }
 
+  const base = (over: Partial<Cell> & Pick<Cell, 'cellKey' | 'nodeKey' | 'tech' | 'cellName' | 'localCellId' | 'band' | 'adminState' | 'provenance'>): Cell => ({
+    siteKey: '', sectorKey: '', carrierLabel: over.band, operState: 'Unknown', plmnList: [], azimuthDeg: null, isOmni: false, isIndoor: false,
+    beamwidthDeg: 65, mechTiltDeg: null, elecTiltDeg: null, totalTiltDeg: null, heightAglM: null, antennaModel: '', siteCode: '', lat: null, lon: null,
+    cluster: '', region: '', city: '', siteType: 'macro', source: 'dump', ...over,
+  });
+
+  const dumpCells: Cell[] = [];
+  const dumpRelations: Relation[] = [];
+  const keyByDn = new Map<string, string>();
+  const lnadjl = new Map<string, ManagedObject>(); // `${lnbtsDn}|enb:lcr`
+
+  for (const mo of mos) {
+    const parts = parseDistName(mo.dn);
+    const prov = { dump: { file: mo.dumpId, path: mo.dn, importVersion: 1 } };
+    const oper = /^(disabled|0)$/i.test(mo.params.operationalState ?? '') ? 'Disabled' : /^(enabled|1)$/i.test(mo.params.operationalState ?? '') ? 'Enabled' : 'Unknown';
+
+    if (mo.class === 'LNCEL') {
+      const scope = [mo, ...(childrenByParent.get(mo.dn) ?? [])];
+      const isTdd = scope.some(c => c.class === 'LNCEL_TDD');
+      const mrbtsId = parts.MRBTS || '';
+      const enbId = parts.LNBTS || mrbtsId;
+      const lcrId = getStr('lte.localCellId', scope) ?? parts.LNCEL ?? '';
+      const earfcnDl = getNum('lte.earfcnDl', scope);
+      const bandInfo = earfcnDl !== null ? earfcnToFreqMHz(earfcnDl, config.bands.lte) : null;
+      const zczc = getNum('lte.zczc', scope);
+      const hs = scope.map(s => s.params.prachHsFlag).find(v => v !== undefined);
+      const eci = enbId && lcrId ? computeEci(enbId, lcrId) : NaN;
+      const cellKey = `4G:${mrbtsId || enbId}:${lcrId}`;
+      keyByDn.set(mo.dn, cellKey);
+      const ports = scope.map(s => num(s.params.antennaPorts)).find(v => v !== null) ?? null;
+      const range = num(mo.params.cellRange);
+      dumpCells.push(base({
+        cellKey, nodeKey: `NODE:${mrbtsId || enbId}`, tech: '4G', cellName: mo.params.cellName || mo.params.name || `LNCEL_${mrbtsId}_${lcrId}`, localCellId: lcrId,
+        band: bandInfo?.band ?? 'Unknown', adminState: normalizeState(mo.params.administrativeState), operState: oper, mrbtsId, provenance: prov,
+        lte: {
+          eci: Number.isFinite(eci) ? String(eci) : undefined, enbId,
+          pci: getNum('lte.pci', scope), earfcnDl, dlFreqMHz: bandInfo?.freqMHz ?? null, duplex: isTdd ? 'TDD' : 'FDD',
+          dlBwMHz: getNum('lte.dlBwMHz', scope), tac: getStr('lte.tac', scope), rsi: getNum('lte.rsi', scope),
+          zczc, ncs: zczc !== null ? zczcToNcs(zczc, 839) : null, highSpeedFlag: hs === undefined ? null : /^(true|1)$/i.test(hs),
+          prachConfigIndex: getNum('lte.prachConfigIndex', scope), prachFreqOffset: getNum('lte.prachFreqOffset', scope), antennaPorts: ports,
+          pMaxDbm: getNum('lte.pMaxDbm', scope), tddConfig: getNum('lte.tddConfig', scope), tddSpecialSf: getNum('lte.tddSpecialSf', scope),
+          deltaSs: getNum('lte.deltaSs', scope), a1ThresholdDbm: getNum('lte.a1ThresholdDbm', scope), a2ThresholdDbm: getNum('lte.a2ThresholdDbm', scope),
+          a3OffsetDb: getNum('lte.a3OffsetDb', scope), hysA3Db: getNum('lte.hysA3Db', scope), a3TttMs: getNum('lte.a3TttMs', scope),
+          a5Threshold1Dbm: getNum('lte.a5Threshold1Dbm', scope), a5Threshold2Dbm: getNum('lte.a5Threshold2Dbm', scope),
+          blindRedirThresholdDbm: getNum('lte.blindRedirThresholdDbm', scope), qRxLevMinDbm: getNum('lte.qRxLevMinDbm', scope),
+          plannedRadiusKm: range !== null ? range / 1000 : null,
+          anrActive: mo.params.anrActive === undefined ? null : /^(true|1)$/i.test(mo.params.anrActive),
+        },
+      }));
+    } else if (mo.class === 'NRCELL') {
+      const parent = byDn.get(mo.parentDn);
+      const grp = (mo.params.nrCellGrpDN ? byDn.get(mo.params.nrCellGrpDN) : undefined) ?? groupByCell.get(mo.dn);
+      const scope = [mo, ...(childrenByParent.get(mo.dn) ?? []), ...(grp ? [grp] : [])];
+      const mrbtsId = parts.MRBTS || '';
+      const gnbId = parent?.params.gNbId || parent?.params.gNBId || parts.NRBTS || mrbtsId;
+      const lcrId = mo.params.lcrId || parts.NRCELL || '';
+      const arfcnDl = getNum('nr.arfcnDl', scope);
+      const gscnRaw = getNum('nr.gscn', scope);
+      // 0, 1, -1 or text means "automatic": the SSB position is then unknown, so rules must not assume one
+      const gscnAuto = mo.params.gscn !== undefined && (gscnRaw === null || gscnRaw < 2);
+      const gscn = gscnAuto ? null : gscnRaw;
+      const gInfo = gscn !== null ? gscnToFreqMHz(gscn) : null;
+      const gnbLen = num(parent?.params.gNbIdLength ?? parent?.params.gNBIdLength);
+      const seqLen = num(mo.params.prachSeqLength);
+      const zczc = getNum('nr.zczc', scope);
+      const cand = arfcnDl !== null ? nrArfcnCandidateBands(arfcnDl, config.bands.nr) : [];
+      const band = mo.params.freqBand ? `n${mo.params.freqBand.replace(/^n/i, '')}` : cand.length ? cand.map(b => b.band).join('/') : 'Unknown';
+      const cellKey = `5G:${mrbtsId || gnbId}:${lcrId}`;
+      keyByDn.set(mo.dn, cellKey);
+      const dep = (mo.params.deployment ?? '').toUpperCase();
+      dumpCells.push(base({
+        cellKey, nodeKey: `NODE:${mrbtsId || gnbId}`, tech: '5G', cellName: mo.params.cellName || mo.params.name || `NRCELL_${mrbtsId}_${lcrId}`, localCellId: lcrId,
+        band, adminState: normalizeState(mo.params.administrativeState), operState: oper, mrbtsId, provenance: prov,
+        nr: {
+          nci: gnbLen !== null && /^\d+$/.test(gnbId) && /^\d+$/.test(lcrId) ? computeNciString(gnbId, gnbLen, lcrId) || undefined : undefined,
+          gnbId, gnbIdLength: gnbLen, pci: getNum('nr.pci', scope), arfcnDl, dlFreqMHz: arfcnDl !== null ? nrArfcnToFreqMHz(arfcnDl) : null,
+          ssbArfcn: gInfo?.ssbArfcn ?? num(mo.params.ssbArfcn), gscn, gscnAuto, scsKHz: num(mo.params.scs), ssbScsKHz: num(mo.params.ssbScs),
+          duplex: cand[0]?.duplex, bwMHz: getNum('nr.bwMHz', scope), tac: getStr('nr.tac', scope), rsi: getNum('nr.rsi', scope),
+          prachSeqLength: seqLen === 839 || seqLen === 139 ? seqLen : null, zczc, ncs: zczc !== null && (seqLen === 839 || seqLen === 139) ? zczcToNcs(zczc, seqLen) : null,
+          prachConfigIndex: getNum('nr.prachConfigIndex', scope), msg1FreqStart: getNum('nr.msg1FreqStart', scope), ssbPeriodMs: getNum('nr.ssbPeriodMs', scope),
+          ssbCount: num(grp?.params.numberOfTransmittedSsBlocks ?? mo.params.ssbCount), tddPattern: mo.params.tddPattern || null, frameOffset: num(mo.params.frameOffset),
+          deployment: dep === 'SA' ? 'SA' : dep === 'NSA' ? 'NSA' : dep === 'BOTH' ? 'both' : undefined, pMaxDbm: getNum('nr.pMaxDbm', scope),
+        },
+      }));
+    } else if (mo.class === 'WCEL') {
+      const rncId = parts.RNC || '';
+      const wbtsId = parts.WBTS || '';
+      const cid = mo.params.CId || parts.WCEL || '';
+      const uarfcnDl = getNum('umts.uarfcnDl', [mo]);
+      const uid3 = rncId && cid ? computeUtranCellId(rncId, cid) : NaN;
+      const cellKey = `3G:${wbtsId}:${cid}`;
+      keyByDn.set(mo.dn, cellKey);
+      dumpCells.push(base({
+        cellKey, nodeKey: `NODE:WBTS_${wbtsId}`, tech: '3G', cellName: mo.params.name || mo.params.cellName || `WCEL_${wbtsId}_${cid}`, localCellId: cid,
+        band: config.bands.umts.find(b => uarfcnDl !== null && uarfcnDl >= b.uarfcnDlMin && uarfcnDl <= b.uarfcnDlMax)?.band ?? 'Unknown',
+        adminState: normalizeState(mo.params.AdminCellState ?? mo.params.administrativeState), wbtsId, provenance: prov,
+        umts: {
+          cid, rncId, utranCellId: Number.isFinite(uid3) ? String(uid3) : undefined, psc: getNum('umts.psc', [mo]), uarfcnDl, lac: getStr('umts.lac', [mo]),
+          rac: mo.params.RAC || null, sac: mo.params.SAC || null, cpichDbm: num(mo.params.PtxPrimaryCPICH) !== null ? Number(mo.params.PtxPrimaryCPICH) * 0.1 : null,
+          intraNbrCount: (childrenByParent.get(mo.dn) ?? []).some(c => c.class === 'ADJS') ? (childrenByParent.get(mo.dn) ?? []).filter(c => c.class === 'ADJS').length : null,
+        },
+      }));
+    } else if (mo.class === 'LNADJL') {
+      const enb = byDn.get(mo.parentDn)?.params.adjEnbId ?? mo.params.ecgiAdjEnbId;
+      const lcr = mo.params.ecgiLcrId ?? mo.params.lcrId;
+      if (enb && lcr) lnadjl.set(`${mo.dn.split('/LNADJ-')[0]}|${enb}:${lcr}`, mo);
+    }
+  }
+
+  // Resolve neighbour targets to real cells
+  const idx = new Map<string, string>();
+  for (const c of dumpCells) {
+    if (c.lte?.enbId) idx.set(`4G|${c.lte.enbId}:${c.localCellId}`, c.cellKey);
+    if (c.nr?.gnbId) idx.set(`5G|${c.nr.gnbId}:${c.localCellId}`, c.cellKey);
+    if (c.nr?.nci) idx.set(`5G|${c.nr.nci}`, c.cellKey);
+    if (c.umts?.rncId) idx.set(`3G|${c.umts.rncId}:${c.umts.cid}`, c.cellKey);
+  }
+  for (const mo of mos) {
+    if (!['LNREL', 'NRREL', 'LNRELGNBCELL', 'ADJS'].includes(mo.class)) continue;
+    const srcCellKey = keyByDn.get(mo.parentDn);
+    if (!srcCellKey) continue;
+    const p = mo.params;
+    const dnRef = Object.keys(p).find(k => /DN$/i.test(k) && keyByDn.has(p[k]));
+    const srcRnc = parseDistName(mo.dn).RNC;
+    const id = mo.class === 'LNREL' ? (p.ecgiAdjEnbId && p.ecgiLcrId ? `4G|${p.ecgiAdjEnbId}:${p.ecgiLcrId}` : '')
+      : mo.class === 'ADJS' ? (p.AdjsCI ? `3G|${p.AdjsRNCid || srcRnc}:${p.AdjsCI}` : '')
+      : (p.nrCellIdentity || p.nci) ? `5G|${p.nrCellIdentity || p.nci}` : (p.adjGnbId && p.lcrId ? `5G|${p.adjGnbId}:${p.lcrId}` : '');
+    const ext = mo.class === 'LNREL' ? lnadjl.get(`${mo.parentDn.split('/LNCEL-')[0]}|${p.ecgiAdjEnbId}:${p.ecgiLcrId}`) : undefined;
+    const ho = p.handoverAllowed;
+    dumpRelations.push({
+      id: `rel:${mo.dn}`, srcCellKey, tgtCellKey: dnRef ? keyByDn.get(p[dnRef])! : idx.get(id) ?? null,
+      tgtExternalId: id.split('|')[1] || (dnRef ? p[dnRef] : p.targetCellDn || p.tgtExternalId || mo.dn), type: mo.class as Relation['type'],
+      blocked: ho !== undefined ? /^(forbidden|1|false)$/i.test(ho) : p.blocked === 'true' ? true : undefined,
+      cioDb: num(p.cellIndOffNeigh), hoAttempts: num(p.hoAtt) ?? undefined, hoSuccesses: num(p.hoSucc) ?? undefined,
+      externalPci: num(ext?.params.phyCellId ?? p.phyCellId ?? p.physCellId ?? p.AdjsScrCode), externalTac: ext?.params.tac ?? p.tac ?? null,
+      externalCarrier: num(ext?.params.fDlEarfcn ?? p.earfcnDL ?? p.nrarfcn), source: 'dump',
+    });
+  }
   return { dumpCells, dumpRelations };
 }

@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import type { RnisConfig } from '../../config/defaults';
+import { describePeriod, filterPeriod, localDay } from '../../kpi/kpiEngine';
+import { Pager, usePages } from '../components/Pager';
+import type { AppFilters } from '../types';
 import type { ProjectState } from '../../model/types';
 import { SimpleBarChart, TrendLineChart } from '../components/Charts';
 
@@ -9,17 +12,18 @@ interface KpiAnalyticsViewProps {
   selectedKpiId: string;
   onSelectKpiId: (id: string) => void;
   onSelectCell: (cellKey: string) => void;
+  filters: AppFilters;
 }
 
-export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, config, selectedKpiId, onSelectKpiId, onSelectCell }) => {
-  const [persistFilter, setPersistFilter] = useState<'ALL' | 'chronic' | 'new' | 'intermittent'>('ALL');
+export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, config, selectedKpiId, onSelectKpiId, onSelectCell, filters }) => {
+  const [persistFilter, setPersistFilter] = useState<'ALL' | 'chronic' | 'new' | 'intermittent' | 'recovered'>('ALL');
   const activeKpi = config.kpiCatalog.find(k => k.id === selectedKpiId) || config.kpiCatalog[0];
 
   const trendSeries = useMemo(() => {
     const byDay = new Map<string, { num: number; den: number; vals: number[] }>();
-    for (const p of project.kpiRawPoints) {
+    for (const p of filterPeriod(project.kpiRawPoints, config.analysis.periodDays, config.defaultTimeZone)) {
       if (p.kpiId !== activeKpi.id) continue;
-      const day = p.ts.slice(0, 10);
+      const day = localDay(p.ts, config.defaultTimeZone);
       let d = byDay.get(day);
       if (!d) { d = { num: 0, den: 0, vals: [] }; byDay.set(day, d); }
       if (p.num !== undefined && p.num !== null && p.den !== undefined && p.den !== null && p.den > 0) {
@@ -34,13 +38,16 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
       y: d.den > 0 ? Number(((100 * d.num) / d.den).toFixed(2)) : (d.vals.length ? Number((d.vals.reduce((a, b) => a + b, 0) / d.vals.length).toFixed(2)) : null),
     }));
     return [{ label: activeKpi.name, color: '#0f52ba', points: pts }];
-  }, [project.kpiRawPoints, activeKpi]);
+  }, [project.kpiRawPoints, activeKpi, config.analysis.periodDays, config.defaultTimeZone]);
+  const unitText = activeKpi.unit === '%' ? '%' : ` ${activeKpi.unit}`;
 
   const statusDist = useMemo(() => {
     const counts = { good: 0, warning: 0, bad: 0, critical: 0, low_samples: 0, no_data: 0 };
     for (const s of project.kpiSummaries) {
       if (s.kpiId === activeKpi.id) counts[s.status]++;
     }
+    // Cells of this technology without any row for this KPI
+    counts.no_data += project.cells.filter(c => c.tech === activeKpi.tech).length - Object.values(counts).reduce((a, b) => a + b, 0);
     return [
       { label: 'Good', value: counts.good, color: '#16a34a' },
       { label: 'Warning', value: counts.warning, color: '#d97706' },
@@ -49,16 +56,20 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
       { label: 'Low samples', value: counts.low_samples, color: '#cbd5e1' },
       { label: 'No data', value: counts.no_data, color: '#94a3b8' },
     ];
-  }, [project.kpiSummaries, activeKpi]);
+  }, [project.kpiSummaries, project.cells, activeKpi]);
 
-  const topWorst = project.worstCells.filter(w => persistFilter === 'ALL' || w.persistence === persistFilter).slice(0, 25);
+  const worst = useMemo(() => {
+    const q = filters.search.trim().toUpperCase();
+    return project.worstCells.filter(w => w.wcs > 0 && (persistFilter === 'ALL' || w.persistence === persistFilter) && (filters.tech === 'ALL' || w.tech === filters.tech) && (!q || w.cellName.toUpperCase().includes(q) || w.siteCode.toUpperCase().includes(q)));
+  }, [project.worstCells, persistFilter, filters.tech, filters.search]);
+  const pg = usePages(worst, 25, `${persistFilter}${filters.tech}${filters.search}`);
 
   return (
     <div className="p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">KPI Analytics &amp; Worst Cell Score</h1>
-          <p className="text-xs text-slate-500">Ratios recomputed from summed counters · Thresholds labelled engineering default, not 3GPP.</p>
+          <p className="text-xs text-slate-500">Period: {describePeriod(project.kpiRawPoints, config.analysis.periodDays, config.defaultTimeZone)}. Ratios come from summed counters where counters are loaded. Thresholds are engineering defaults, not 3GPP limits.</p>
         </div>
         <div className="flex items-center gap-2">
           <label htmlFor="kpi-select" className="text-xs text-slate-500">KPI:</label>
@@ -82,11 +93,11 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="lg:col-span-2 p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 mb-2">
-                Network Trend: {activeKpi.name} ({activeKpi.unit})
+                Network trend: {activeKpi.name}
               </div>
-              <TrendLineChart series={trendSeries} unit={activeKpi.unit} />
+              <TrendLineChart series={trendSeries} unit={unitText} />
               <div className="mt-2 text-[11px] text-slate-500">
-                Good: {activeKpi.direction === 'higher_better' ? '≥' : '≤'} {activeKpi.good}{activeKpi.unit} · Bad: {activeKpi.direction === 'higher_better' ? '<' : '>'} {activeKpi.bad}{activeKpi.unit} · Critical: {activeKpi.direction === 'higher_better' ? '≤' : '≥'} {activeKpi.critical}{activeKpi.unit} · Min samples: {activeKpi.minSamples}
+                Good: {activeKpi.direction === 'higher_better' ? '≥' : '≤'} {activeKpi.good}{unitText} · Bad: {activeKpi.direction === 'higher_better' ? '<' : '>'} {activeKpi.bad}{unitText} · Critical: {activeKpi.direction === 'higher_better' ? '≤' : '≥'} {activeKpi.critical}{unitText} · Min samples: {activeKpi.minSamples}
               </div>
             </div>
             <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
@@ -99,7 +110,7 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">Top Worst Cells (Ranked by WCS)</div>
               <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded text-xs">
-                {(['ALL', 'chronic', 'new', 'intermittent'] as const).map(f => (
+                {(['ALL', 'chronic', 'new', 'intermittent', 'recovered'] as const).map(f => (
                   <button key={f} onClick={() => setPersistFilter(f)} className={`px-2.5 py-1 rounded ${persistFilter === f ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>
                     {f === 'ALL' ? 'All' : f}
                   </button>
@@ -120,9 +131,9 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
-                  {topWorst.map((w, idx) => (
+                  {pg.rows.map((w, idx) => (
                     <tr key={w.cellKey} onClick={() => onSelectCell(w.cellKey)} className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                      <td className="px-3 py-2 text-right text-slate-400">{idx + 1}</td>
+                      <td className="px-3 py-2 text-right text-slate-400">{pg.offset + idx + 1}</td>
                       <td className="px-3 py-2 font-mono font-medium">{w.cellName}</td>
                       <td className="px-3 py-2">{w.tech}</td>
                       <td className={`px-3 py-2 text-right font-semibold ${w.wcs >= 40 ? 'text-red-600 dark:text-red-400' : w.wcs >= 15 ? 'text-amber-600 dark:text-amber-400' : ''}`}>
@@ -137,12 +148,14 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
                   ))}
                 </tbody>
               </table>
+              {worst.length === 0 && <div className="p-8 text-center text-xs text-slate-500">No degraded cell matches these filters.</div>}
             </div>
+            {worst.length > 25 && <Pager page={pg.page} pages={pg.pages} total={pg.total} onPage={pg.setPage} />}
           </div>
 
           {project.unmatchedKpiRows.length > 0 && (
             <div className="p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded text-xs text-amber-800 dark:text-amber-300">
-              <strong>{project.unmatchedKpiRows.length} unmatched KPI row(s)</strong> were preserved (never silently dropped). Example: row {project.unmatchedKpiRows[0].row} key "{project.unmatchedKpiRows[0].cellKey}".
+              <strong>{project.unmatchedKpiRows.length.toLocaleString()} KPI row(s) were not used.</strong> Example: row {project.unmatchedKpiRows[0].row}, "{project.unmatchedKpiRows[0].cellKey}": {project.unmatchedKpiRows[0].reason}. The Excel report lists all of them.
             </div>
           )}
         </>

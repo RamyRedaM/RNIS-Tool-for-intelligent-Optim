@@ -1,6 +1,7 @@
 import React from 'react';
 import { Upload, Map as MapIcon, ShieldCheck, AlertTriangle, Download, Play } from 'lucide-react';
 import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../../core/project';
+import { countFindings } from '../../rules/engine';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
 
@@ -9,14 +10,13 @@ interface HomeViewProps {
   onNavigate: (view: ViewId) => void;
   onLoadDemo: (kind: 'clean' | 'faulty') => void;
   onSelectArea: (areaId: string) => void;
-  onRunDummyWorker: () => void;
 }
 
-export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadDemo, onSelectArea, onRunDummyWorker }) => {
+export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadDemo, onSelectArea }) => {
   const hasData = project.cells.length > 0;
   const activeVios = project.violations.filter(v => !v.excepted);
   const critVios = activeVios.filter(v => v.severity === 'critical').length;
-  const degradedCells = new Set(project.kpiSummaries.filter(k => k.status === 'bad' || k.status === 'critical').map(k => k.cellKey)).size;
+  const degradedCells = new Set(project.kpiSummaries.filter(k => k.degraded).map(k => k.cellKey)).size;
 
   const steps = [
     { num: '01', title: 'Import Cell Site Database', desc: 'Excel (.xlsx/.xlsm) or CSV with automatic Schema Learner mapping.', done: project.cells.length > 0, view: 'import' as ViewId },
@@ -38,7 +38,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
             RF Network Intelligence Studio
           </h1>
           <p className="text-[15px] leading-[1.48] text-[#515154] dark:text-[#a1a1a6] max-w-xl">
-            Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, interactive Google Maps, and offline KML/KMZ export.
+            Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, mapping, and Google Earth export.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -82,7 +82,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
         <div className="apple-card p-5">
           <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b]">Rule Findings</div>
           <div className={`mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.025em] tabular-nums ${critVios > 0 ? 'text-[#b25000] dark:text-[#ff9f0a]' : 'text-[#1d1d1f] dark:text-[#f5f5f7]'}`}>
-            {activeVios.length.toLocaleString()}
+            {countFindings(project.ruleSummaries).toLocaleString()}
           </div>
           <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b] tabular-nums">{critVios} critical · {project.ruleExceptions.length} excepted</div>
         </div>
@@ -92,7 +92,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
             {project.sources.length}
           </div>
           <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b]">
-            {project.sources.length ? `Avg quality ${Math.round(project.sources.reduce((a, s) => a + (s.quality?.overall ?? 100), 0) / project.sources.length)}/100` : 'No files imported yet'}
+            {project.sources.length ? (() => { const q = project.sources.filter(s => s.quality).map(s => s.quality!.overall); return q.length ? `Average quality ${Math.round(q.reduce((a, b) => a + b, 0) / q.length)}/100` : 'No quality score'; })() : 'No files imported yet'}
           </div>
         </div>
       </div>
@@ -102,9 +102,6 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
         <div className="lg:col-span-2 apple-card overflow-hidden">
           <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
             <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Workflow Guide</h2>
-            <button onClick={onRunDummyWorker} className="text-[12px] font-medium text-[var(--rnis-accent)] hover:underline cursor-pointer">
-              Test cancellable worker (10s)
-            </button>
           </div>
           <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
             {steps.map((s) => (
@@ -208,8 +205,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
                     <td className="px-5 py-2.5 font-semibold text-[11px]">{src.type.toUpperCase()}</td>
                     <td className="px-5 py-2.5 font-mono text-[11px]">{src.fileName}</td>
                     <td className="px-5 py-2.5 text-right">{src.rowsOrObjects.toLocaleString()}</td>
-                    <td className="px-5 py-2.5 text-right font-semibold">{src.quality?.overall ?? '-'}/100</td>
-                    <td className="px-5 py-2.5 text-[#6e6e73] dark:text-[#a1a1a6]">{src.quality?.reasons.join(' · ') || 'OK'}</td>
+                    <td className="px-5 py-2.5 text-right font-semibold">{src.quality ? `${src.quality.overall}/100` : '-'}</td>
+                    <td className="px-5 py-2.5 text-[#6e6e73] dark:text-[#a1a1a6]">{src.quality?.reasons.join(' ') || (src.warnings.length ? `${src.warnings.length} warning(s): ${src.warnings[0].message}` : '-')}</td>
                   </tr>
                 ))}
               </tbody>

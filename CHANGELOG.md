@@ -9,6 +9,47 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.2.0] - 2026-12-31
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.2.0.html`
+
+Result of a full QA audit. Projects saved with v2.1.0 open normally and are recalculated.
+
+### Fixed: import
+- Excel files written by programs other than Excel (for example openpyxl) could not be read.
+- Only the first file was used when several files, or a zip with several dumps, were chosen.
+- Loading a 5G dump after a 4G dump marked all 4G cells as unmatched. Correlation is now per technology and is rebuilt from all loaded dumps.
+- Site databases with one row per site lost two of every three cells.
+- Bandwidth, site type, power, eNB, gNB and RNC ID, and NR PRACH columns were mapped but ignored.
+- Missing bands were invented (B3 or n78). They are now derived from the carrier, or stay Unknown.
+- KPI counters, distName, ECI and NCI keys, long layouts, time zones and dd.mm.yyyy dates did not work. Sample counts were always 100.
+- Importing a file twice created duplicate relations and KPI points.
+- Data quality scores were estimated. They are now measured.
+
+### Fixed: analysis
+- 16 of 25 rule parameters had no effect (8 were never read, 8 were not passed on when recalculating). All of them now change the result, and invalid values are refused.
+- 38 rules were added, for a total of 70. Coverage counts cells and can no longer exceed 100%.
+- Without neighbour data, "missing neighbour" reported false findings. It now shows NOT_EVALUATED.
+- The onset of a problem area was a fixed text. It is now read from the KPI series.
+- One site could appear both in an area and as a single-site problem.
+- KPI formula, aggregation and trend detectors in the catalog are now used.
+- Accepted findings expire on their expiry date.
+
+### Fixed: output and interface
+- The Google Earth legend listed worst cells of the overall score, not of the KPI shown. The worst-cell folder was missing.
+- Exports silently dropped rows above fixed limits. They are now complete, or state the limit.
+- The anonymiser used a fixed coordinate shift that could be reversed. The offset is now random for each export.
+- Saving an encrypted project from the top bar wrote it unencrypted.
+- The map was stretched, and fixed to the UAE when choosing its first view.
+
+### Added
+- Background worker with progress and cancel, project name, KPI period, recalculation button, coordinate swap correction, rule on and off switches, exception reason and expiry.
+- Google Earth filters by technology, region, cluster, band and KPI class, plus neighbour lines.
+- Content security policy, production React build, and no Google Maps code in the offline file.
+- `npm test` and a browser audit script.
+
+---
+
 ## [v2.1.0] — 2026-12-31
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.1.0.html`

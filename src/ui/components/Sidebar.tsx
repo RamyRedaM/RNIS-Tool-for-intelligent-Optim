@@ -4,6 +4,7 @@ import {
   AlertTriangle, ShieldCheck, Map as MapIcon, Compass, Download, Settings, HelpCircle,
 } from 'lucide-react';
 import { RNIS_APP_VERSION } from '../../core/project';
+import { countFindings } from '../../rules/engine';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
 
@@ -50,7 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
     if (id === 'dump' && project.mos.length) return String(project.mos.length);
     if (id === 'correlation' && project.correlations.length) return String(project.correlations.length);
     if (id === 'areas' && project.problemAreas.length) return String(project.problemAreas.length);
-    if (id === 'rules' && project.violations.length) return String(project.violations.filter(v => !v.excepted).length);
+    if (id === 'rules' && project.violations.length) return String(countFindings(project.ruleSummaries));
     return null;
   };
 

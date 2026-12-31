@@ -1,5 +1,7 @@
 import React from 'react';
 import { MapPin, Download } from 'lucide-react';
+import type { RnisConfig } from '../../config/defaults';
+import { Pager, usePages } from '../components/Pager';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
 
@@ -7,14 +9,21 @@ interface ProblemAreasViewProps {
   project: ProjectState;
   onSelectArea: (areaId: string) => void;
   onNavigate: (view: ViewId) => void;
+  config: RnisConfig;
 }
 
-export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onSelectArea, onNavigate }) => {
+export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onSelectArea, onNavigate, config }) => {
+  const pg = usePages(project.problemAreas, 25);
+  const rulesByCell = React.useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const v of project.violations) if (!v.excepted) for (const c of v.cells) { const s = m.get(c) ?? new Set<string>(); s.add(v.ruleId); m.set(c, s); }
+    return m;
+  }, [project.violations]);
   return (
     <div className="p-5 space-y-4">
       <div>
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Spatial Degradation Classification</h1>
-        <p className="text-xs text-slate-500">DBSCAN on physical sites (not cells) with 200 m buffered convex hull and degraded-share test.</p>
+        <p className="text-xs text-slate-500">Groups degraded sites by distance, then checks how many sites inside the group are really degraded.</p>
       </div>
 
       {project.problemAreas.length === 0 ? (
@@ -23,7 +32,7 @@ export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onS
         </div>
       ) : (
         <div className="space-y-3">
-          {project.problemAreas.map(pa => (
+          {pg.rows.map(pa => (
             <div key={pa.id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -60,7 +69,7 @@ export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onS
                   <div className="font-medium text-slate-700 dark:text-slate-300 mb-1">Common Factors (Inside vs Outside)</div>
                   <div className="space-y-1 text-slate-600 dark:text-slate-400 tabular-nums">
                     {pa.commonFactors.map((f, idx) => (
-                      <div key={idx}>{f.factor}: <strong>{f.value}</strong> — {Math.round(f.insideShare * 100)}% inside vs {Math.round(f.outsideShare * 100)}% outside</div>
+                      <div key={idx}>{f.factor}: <strong>{f.value}</strong>, {Math.round(f.insideShare * 100)}% inside vs {Math.round(f.outsideShare * 100)}% outside</div>
                     ))}
                   </div>
                 </div>
@@ -70,9 +79,17 @@ export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onS
                     {pa.checklist.map((item, idx) => <li key={idx}>{item}</li>)}
                   </ul>
                 </div>
+                {(() => {
+                  const hits = new Set(pa.cellKeys.flatMap(k => [...(rulesByCell.get(k) ?? [])]));
+                  const patterns = config.diagnosticPatterns.filter(p => p.relatedRules.some(r => hits.has(r)));
+                  return hits.size > 0 && (
+                    <div className="md:col-span-2 text-slate-600 dark:text-slate-400"><span className="font-medium text-slate-700 dark:text-slate-300">Rule findings on these cells:</span> {[...hits].sort().join(', ')}{patterns.length > 0 && <>. Known patterns with these rules: {patterns.map(p => `${p.kpiPattern} (check ${p.lookFor.join(', ').toLowerCase()})`).join('; ')}</>}. This is a hint, not a confirmed cause.</div>
+                  );
+                })()}
               </div>
             </div>
           ))}
+          {project.problemAreas.length > 25 && <Pager page={pg.page} pages={pg.pages} total={pg.total} onPage={pg.setPage} />}
         </div>
       )}
     </div>

@@ -87,6 +87,7 @@ export function tokenizeExpr(input: string): Token[] {
         if (input[i] === '+' || input[i] === '-') num += input[i++];
         while (i < input.length && /\d/.test(input[i])) num += input[i++];
       }
+      if (!Number.isFinite(Number(num))) throw new ExprError(`Invalid number "${num}"`, start);
       tokens.push({ type: 'num', value: num, pos: start });
       continue;
     }
@@ -121,70 +122,72 @@ export function parseExpr(input: string): AstNode {
 
   function parseOr(depth: number): AstNode {
     if (depth > MAX_DEPTH) throw new ExprError('Expression nesting too deep', peek().pos);
-    let node = parseAnd(depth + 1);
+    let node = parseAnd(depth);
     while (peek().type === 'ident' && peek().value.toUpperCase() === 'OR') {
       consume();
-      const right = parseAnd(depth + 1);
+      const right = parseAnd(depth);
       node = { kind: 'binary', op: 'OR', left: node, right };
     }
     return node;
   }
 
   function parseAnd(depth: number): AstNode {
-    let node = parseNot(depth + 1);
+    let node = parseNot(depth);
     while (peek().type === 'ident' && peek().value.toUpperCase() === 'AND') {
       consume();
-      const right = parseNot(depth + 1);
+      const right = parseNot(depth);
       node = { kind: 'binary', op: 'AND', left: node, right };
     }
     return node;
   }
 
   function parseNot(depth: number): AstNode {
+    if (depth > MAX_DEPTH) throw new ExprError('Expression nesting too deep', peek().pos);
     if (peek().type === 'ident' && peek().value.toUpperCase() === 'NOT') {
       consume();
-      return { kind: 'unary', op: 'NOT', arg: parseCmp(depth + 1) };
+      return { kind: 'unary', op: 'NOT', arg: parseNot(depth + 1) };
     }
-    return parseCmp(depth + 1);
+    return parseCmp(depth);
   }
 
   function parseCmp(depth: number): AstNode {
-    let node = parseAdd(depth + 1);
+    let node = parseAdd(depth);
     const t = peek();
     if (t.type === 'op' && ['=', '!=', '<', '<=', '>', '>='].includes(t.value)) {
       consume();
-      const right = parseAdd(depth + 1);
+      const right = parseAdd(depth);
       node = { kind: 'binary', op: t.value, left: node, right };
     }
     return node;
   }
 
   function parseAdd(depth: number): AstNode {
-    let node = parseMul(depth + 1);
+    let node = parseMul(depth);
     while (peek().type === 'op' && ['+', '-', '&'].includes(peek().value)) {
       const op = consume().value;
-      const right = parseMul(depth + 1);
+      const right = parseMul(depth);
       node = { kind: 'binary', op, left: node, right };
     }
     return node;
   }
 
   function parseMul(depth: number): AstNode {
-    let node = parseUnary(depth + 1);
+    let node = parseUnary(depth);
     while (peek().type === 'op' && ['*', '/'].includes(peek().value)) {
       const op = consume().value;
-      const right = parseUnary(depth + 1);
+      const right = parseUnary(depth);
       node = { kind: 'binary', op, left: node, right };
     }
     return node;
   }
 
   function parseUnary(depth: number): AstNode {
+    if (depth > MAX_DEPTH) throw new ExprError('Expression nesting too deep', peek().pos);
     if (peek().type === 'op' && peek().value === '-') {
       consume();
-      return { kind: 'unary', op: '-', arg: parsePrimary(depth + 1) };
+      return { kind: 'unary', op: '-', arg: parseUnary(depth + 1) };
     }
-    return parsePrimary(depth + 1);
+    return parsePrimary(depth);
   }
 
   function parsePrimary(depth: number): AstNode {
@@ -340,8 +343,8 @@ export function evalAst(node: AstNode, ctx: Record<string, ExprValue>): ExprValu
       switch (name) {
         case 'SUM': { const ns = flattenNums(args); return ns.length ? ns.reduce((a, b) => a + b, 0) : null; }
         case 'AVG': { const ns = flattenNums(args); return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : null; }
-        case 'MIN': { const ns = flattenNums(args); return ns.length ? Math.min(...ns) : null; }
-        case 'MAX': { const ns = flattenNums(args); return ns.length ? Math.max(...ns) : null; }
+        case 'MIN': { const ns = flattenNums(args); return ns.length ? ns.reduce((a, b) => Math.min(a, b)) : null; }
+        case 'MAX': { const ns = flattenNums(args); return ns.length ? ns.reduce((a, b) => Math.max(a, b)) : null; }
         case 'COUNT': return flattenNums(args).length;
         case 'PCTL': {
           const arr = Array.isArray(args[0]) ? flattenNums([args[0]]) : [];
@@ -429,4 +432,17 @@ export function evalAst(node: AstNode, ctx: Record<string, ExprValue>): ExprValu
 export function evaluateExpression(expr: string, ctx: Record<string, ExprValue>): ExprValue {
   const ast = parseExpr(expr);
   return evalAst(ast, ctx);
+}
+
+/** Field names used by an expression, for example to find the counters a KPI needs. */
+export function exprFields(expr: string): string[] {
+  const out = new Set<string>();
+  const walk = (n: AstNode): void => {
+    if (n.kind === 'field') out.add(n.name);
+    else if (n.kind === 'unary') walk(n.arg);
+    else if (n.kind === 'binary') { walk(n.left); walk(n.right); }
+    else if (n.kind === 'call') n.args.forEach(walk);
+  };
+  walk(parseExpr(expr));
+  return [...out];
 }

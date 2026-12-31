@@ -10,7 +10,7 @@ import {
   useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { buildSectorRingPolygon, computeAdaptiveSiteRadii, haversineMeters } from '../../geo/geodesy';
+import { buildSectorRingPolygon, computeAdaptiveSiteRadii, geoJsonLines, haversineMeters, robustBounds } from '../../geo/geodesy';
 import { bandApproxFreqMHz } from '../../model/bands';
 import { computeCellRingRadii, getPalette } from '../../export/kmlExporter';
 import type { Cell, ProjectState, Site } from '../../model/types';
@@ -23,7 +23,7 @@ interface GoogleSitesMapProps {
   filters: AppFilters;
   selection: SelectionState;
   paletteMode: 'traffic' | 'colorblind';
-  radiusMode: 'adaptive' | 'urban' | 'suburban';
+  radiusMode: 'adaptive' | 'urban' | 'suburban' | 'rural';
   mapType: GoogleMapTypeId;
   showSites: boolean;
   showSectors: boolean;
@@ -99,7 +99,7 @@ const SitePinMarker: React.FC<{
       <AdvancedMarker
         ref={markerRef}
         position={{ lat: site.lat, lng: site.lon }}
-        title={`${site.siteCode} — ${site.siteName}`}
+        title={`${site.siteCode}, ${site.siteName}`}
         zIndex={isSelected || isInfoOpen ? 50 : status === 'critical' || status === 'bad' ? 30 : 10}
         onClick={() => {
           onToggleInfo(isInfoOpen ? null : site.siteKey);
@@ -169,7 +169,7 @@ interface InnerOverlaysProps {
   visibleCells: Cell[];
   kpiStatusByCell: Record<string, string>;
   paletteMode: 'traffic' | 'colorblind';
-  radiusMode: 'adaptive' | 'urban' | 'suburban';
+  radiusMode: 'adaptive' | 'urban' | 'suburban' | 'rural';
   mapType: GoogleMapTypeId;
   showSectors: boolean;
   showAreas: boolean;
@@ -236,12 +236,12 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
     const valid = visibleSites.filter(
       (s) => s.lat !== null && s.lon !== null && Math.abs(s.lat) <= 90 && Math.abs(s.lon) <= 180
     );
-    const inRegion = valid.filter((s) => s.lat! >= 22 && s.lat! <= 27 && s.lon! >= 51 && s.lon! <= 57);
-    const list = inRegion.length >= 3 ? inRegion : valid;
-    if (list.length === 0) return;
+    const main = robustBounds(valid.map((s) => ({ lat: s.lat!, lon: s.lon! })));
+    if (!main) return;
 
     const bounds = new google.maps.LatLngBounds();
-    for (const s of list) bounds.extend({ lat: s.lat!, lng: s.lon! });
+    bounds.extend({ lat: main.bounds.minLat, lng: main.bounds.minLon });
+    bounds.extend({ lat: main.bounds.maxLat, lng: main.bounds.maxLon });
     map.fitBounds(bounds, 48);
   }, [map, fitKey, singleSiteKey, visibleSites.length]);
 
@@ -268,9 +268,8 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
     // GeoJSON boundary overlay
     if (project.geojsonOverlay?.features?.length) {
       for (const feat of project.geojsonOverlay.features) {
-        if (feat.geometry.type === 'Polygon') {
-          const rings = feat.geometry.coordinates as [number, number][][];
-          for (const ring of rings) {
+        {
+          for (const ring of geoJsonLines(feat.geometry)) {
             const path = ring.map(([lo, la]) => ({ lat: la, lng: lo }));
             const poly = new google.maps.Polygon({
               paths: path,

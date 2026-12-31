@@ -8,6 +8,8 @@ const FORBIDDEN_PATTERNS = [
   { name: 'Google Fonts reference', regex: /fonts\.googleapis\.com|fonts\.gstatic\.com/i },
   { name: 'External CDN reference', regex: /cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com/i },
   { name: 'Online map tile reference', regex: /tile\.openstreetmap\.org|mt[0-3]\.google\.com|api\.mapbox\.com/i },
+  { name: 'Google Maps loader', regex: /maps\.googleapis\.com/i },
+  { name: 'React development build', regex: /react-dom[-.\w/]*development|react-stack-bottom-frame/i },
   { name: 'Dynamic eval() call', regex: /\beval\s*\(/ },
   { name: 'Dynamic new Function()', regex: /\bnew\s+Function\s*\(/ },
   { name: 'External fetch() URL', regex: /\bfetch\s*\(\s*["']https?:\/\//i },
@@ -23,7 +25,6 @@ export function checkOfflineFile(filePath) {
       violations.push({ name: rule.name, snippet: m[0] });
     }
   }
-  const hasOptionalGoogleMapsLoader = /maps\.googleapis\.com/i.test(html);
   const hasRootDiv = /<div\s+id=["']root["']><\/div>/.test(html);
   const hasInlineScript = /<script\b[^>]*type=["']module["'][^>]*>[\s\S]+<\/script>/i.test(html);
   const hasInlineStyle = /<style>[\s\S]+<\/style>/i.test(html);
@@ -31,6 +32,8 @@ export function checkOfflineFile(filePath) {
   if (!hasRootDiv) violations.push({ name: 'Missing #root mount', snippet: '' });
   if (!hasInlineScript) violations.push({ name: 'Missing inlined module script', snippet: '' });
   if (!hasInlineStyle) violations.push({ name: 'Missing inlined stylesheet', snippet: '' });
+
+  if (!/Content-Security-Policy/.test(html)) violations.push({ name: 'Missing content security policy', snippet: '' });
 
   const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
   if (violations.length > 0) {
@@ -40,10 +43,7 @@ export function checkOfflineFile(filePath) {
     }
     return false;
   }
-  const gmapsNote = hasOptionalGoogleMapsLoader
-    ? ' (includes optional @vis.gl/react-google-maps loader; auto-falls back to Offline Vector Map on file:// or offline)'
-    : '';
-  console.log(`[checkOffline] PASS (${filePath}, ${sizeKb} KB) — 0 blocking external tags, 0 forbidden calls${gmapsNote}.`);
+  console.log(`[checkOffline] PASS (${filePath}, ${sizeKb} KB) 0 blocking external tags, 0 forbidden calls.`);
   return true;
 }
 

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Pager, usePages } from '../components/Pager';
 import type { CorrelationBucket, ProjectState } from '../../model/types';
 
 interface CorrelationViewProps {
@@ -24,7 +25,8 @@ export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onRes
     return map;
   }, [project.correlations]);
 
-  const rows = project.correlations.filter(c => bucketFilter === 'ALL' || c.bucket === bucketFilter);
+  const rows = useMemo(() => project.correlations.filter(c => bucketFilter === 'ALL' || c.bucket === bucketFilter), [project.correlations, bucketFilter]);
+  const pg = usePages(rows, 100, bucketFilter);
 
   return (
     <div className="p-5 space-y-4">
@@ -71,7 +73,7 @@ export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onRes
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
-              {rows.slice(0, 120).map((r) => (
+              {pg.rows.map((r) => (
                 <tr key={r.id}>
                   <td className="px-3 py-2 font-medium whitespace-nowrap">{BUCKET_LABELS[r.bucket]}</td>
                   <td className="px-3 py-2 font-mono">{r.siteCode} / {r.mrbtsId || '-'}</td>
@@ -84,7 +86,7 @@ export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onRes
                         <span className="font-medium">{d.field}:</span>
                         <span>CSDB={String(d.csdbValue)} vs Dump={String(d.dumpValue)}</span>
                         {d.resolution ? (
-                          <span className="text-emerald-600">{d.resolution}</span>
+                          <span className="text-emerald-600">{d.resolution === 'accepted_dump' ? 'Dump value accepted' : d.resolution === 'kept_csdb' ? 'CSDB value kept' : 'Flagged'}</span>
                         ) : (
                           <span className="flex gap-1.5">
                             <button onClick={() => onResolveDiff(r.id, d.field, 'accepted_dump')} className="underline text-[var(--rnis-accent)]">Accept dump</button>
@@ -101,6 +103,7 @@ export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onRes
             </tbody>
           </table>
         )}
+        {rows.length > 100 && <Pager page={pg.page} pages={pg.pages} total={pg.total} onPage={pg.setPage} />}
       </div>
     </div>
   );

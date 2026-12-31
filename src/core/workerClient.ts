@@ -1,133 +1,72 @@
+import EngineWorker from '../worker/engine.worker?worker&inline';
+import { commands, type Commands } from '../worker/commands';
+import type { ProjectState } from '../model/types';
+
 /**
- * Inline Blob-URL Web Worker runner (Section 4.1 & 5).
- * Works cleanly under file:// where external worker script files are blocked.
- * Supports progress reporting and cooperative / hard cancellation within 2s.
+ * Runs heavy work in a Web Worker started from an inline Blob, which also works from file://.
+ * Cancelling stops the worker at once. The project changes only when a job returns its full result.
  */
 
-export interface WorkerJobHandle<T> {
-  promise: Promise<T>;
-  cancel: () => void;
-}
+export interface JobHandle<T> { promise: Promise<T>; cancel: () => void }
+export class JobCancelled extends Error { constructor() { super('Cancelled'); this.name = 'JobCancelled'; } }
 
-export function runCancellableInlineJob(
-  durationMs: number,
-  onProgress: (done: number, total: number, note: string) => void
-): WorkerJobHandle<{ completed: boolean; ticks: number }> {
-  const workerSource = `
-    let cancelled = false;
-    self.onmessage = function(ev) {
-      const msg = ev.data;
-      if (msg.type === 'cancel') {
-        cancelled = true;
-        return;
-      }
-      if (msg.type === 'start') {
-        const total = msg.durationMs;
-        const step = 100;
-        let elapsed = 0;
-        let ticks = 0;
-        const timer = setInterval(() => {
-          if (cancelled) {
-            clearInterval(timer);
-            self.postMessage({ type: 'cancelled', ticks });
-            return;
-          }
-          elapsed += step;
-          ticks++;
-          self.postMessage({
-            type: 'progress',
-            done: Math.min(elapsed, total),
-            total,
-            note: 'Worker tick ' + ticks + ' (main thread free)'
-          });
-          if (elapsed >= total) {
-            clearInterval(timer);
-            self.postMessage({ type: 'result', data: { completed: true, ticks } });
-          }
-        }, step);
-      }
-    };
-  `;
+type Args<K extends keyof Commands> = Parameters<Commands[K]>[0];
+type Out<K extends keyof Commands> = Awaited<ReturnType<Commands[K]>>;
 
-  let worker: Worker | null = null;
-  let blobUrl: string | null = null;
-  let rejectRef: ((err: Error) => void) | null = null;
-  let settled = false;
+const BIG = ['mos', 'kpiRawPoints'] as const;
+type BigPart = Pick<ProjectState, (typeof BIG)[number]>;
+let worker: Worker | null = null;
+/** The large arrays the worker already holds, compared by identity. */
+let shared: Partial<BigPart> = {};
 
-  const cleanup = () => {
-    if (worker) {
-      worker.terminate();
-      worker = null;
-    }
-    if (blobUrl) {
-      URL.revokeObjectURL(blobUrl);
-      blobUrl = null;
-    }
-  };
+function stop() { worker?.terminate(); worker = null; shared = {}; }
+const projectOf = (x: unknown): BigPart | null => {
+  const o = x as { project?: BigPart } & BigPart | null;
+  return o?.project ?? (o && typeof o === 'object' && 'mos' in o ? o : null);
+};
 
-  const promise = new Promise<{ completed: boolean; ticks: number }>((resolve, reject) => {
+export function runCommand<K extends keyof Commands>(cmd: K, payload: Args<K>, onProgress: (done: number, total: number, note: string) => void): JobHandle<Out<K>> {
+  let rejectRef: (e: Error) => void = () => {};
+  const promise = new Promise<Out<K>>((resolve, reject) => {
     rejectRef = reject;
-    try {
-      const blob = new Blob([workerSource], { type: 'text/javascript' });
-      blobUrl = URL.createObjectURL(blob);
-      worker = new Worker(blobUrl);
-      worker.onmessage = (ev) => {
-        const d = ev.data;
-        if (d.type === 'progress') {
-          onProgress(d.done, d.total, d.note);
-        } else if (d.type === 'result') {
-          settled = true;
-          cleanup();
-          resolve(d.data);
-        } else if (d.type === 'cancelled') {
-          settled = true;
-          cleanup();
-          reject(new Error('Job cancelled'));
-        }
-      };
-      worker.onerror = (err) => {
-        settled = true;
-        cleanup();
-        reject(new Error(err.message || 'Worker error'));
-      };
-      worker.postMessage({ type: 'start', durationMs });
-    } catch {
-      // Graceful fallback if Blob workers are blocked in a restricted sandbox
-      let elapsed = 0;
-      let ticks = 0;
-      const timer = setInterval(() => {
-        if (settled) {
-          clearInterval(timer);
-          return;
-        }
-        elapsed += 100;
-        ticks++;
-        onProgress(Math.min(elapsed, durationMs), durationMs, `Fallback tick ${ticks}`);
-        if (elapsed >= durationMs) {
-          clearInterval(timer);
-          settled = true;
-          resolve({ completed: true, ticks });
-        }
-      }, 100);
+    const inPage = () => {
+      // Some locked-down browsers block workers. The tool still works, but the page may pause.
+      const run = commands[cmd] as unknown as (p: Args<K>, progress: typeof onProgress) => Promise<Out<K>>;
+      run(payload, onProgress).then(resolve, reject);
+    };
+    try { worker ??= new EngineWorker(); } catch { inPage(); return; }
+    let answered = false;
+
+    const p = projectOf(payload);
+    const sent: Partial<BigPart> = {};
+    const cached: string[] = [];
+    let message: unknown = payload;
+    if (p) {
+      const light = { ...p } as BigPart;
+      for (const k of BIG) {
+        (sent as Record<string, unknown>)[k] = p[k];
+        if (shared[k] === p[k] && p[k]) { cached.push(k); light[k] = []; }
+      }
+      message = (payload as { project?: unknown }).project ? { ...(payload as object), project: light } : light;
+      shared = sent;
     }
+    worker.onmessage = (ev: MessageEvent) => {
+      answered = true;
+      const d = ev.data;
+      if (d.type === 'progress') { onProgress(d.done, d.total, d.note); return; }
+      if (d.type !== 'result') { reject(new Error(d.message)); return; }
+      const out = projectOf(d.data);
+      if (out) {
+        for (const k of d.same as (typeof BIG)[number][]) (out as unknown as Record<string, unknown>)[k] = sent[k];
+        shared = { mos: out.mos, kpiRawPoints: out.kpiRawPoints };
+      }
+      resolve(d.data as Out<K>);
+    };
+    worker.onerror = (e) => {
+      stop();
+      if (answered) reject(new Error(e.message || 'The background worker stopped, probably because it ran out of memory.')); else inPage();
+    };
+    try { worker.postMessage({ cmd, payload: message, cached }); } catch (e) { stop(); reject(e as Error); }
   });
-
-  const cancel = () => {
-    if (settled) return;
-    if (worker) {
-      worker.postMessage({ type: 'cancel' });
-      setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          rejectRef?.(new Error('Job cancelled (terminated)'));
-        }
-      }, 1500);
-    } else {
-      settled = true;
-      rejectRef?.(new Error('Job cancelled'));
-    }
-  };
-
-  return { promise, cancel };
+  return { promise, cancel: () => { stop(); rejectRef(new JobCancelled()); } };
 }

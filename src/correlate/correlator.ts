@@ -80,12 +80,14 @@ export function correlateCells(
 
   const dumpScopeNodes = new Set<string>();
   for (const dc of dumpCells) {
-    if (dc.mrbtsId) dumpScopeNodes.add(normalizeId(dc.mrbtsId));
-    if (dc.wbtsId) dumpScopeNodes.add(`WBTS:${normalizeId(dc.wbtsId)}`);
+    // Scope is per technology: a 4G dump says nothing about the 5G cells of the same MRBTS
+    if (dc.mrbtsId) dumpScopeNodes.add(`${dc.tech}|${normalizeId(dc.mrbtsId)}`);
+    if (dc.wbtsId) dumpScopeNodes.add(`${dc.tech}|WBTS:${normalizeId(dc.wbtsId)}`);
   }
 
   const matchedDumpKeys = new Set<string>();
   const matchedCsdbKeys = new Set<string>();
+  const conflictDumpKeys = new Set<string>();
 
   const tryMatch = (cc: Cell, dc: Cell, method: string, confidence: number) => {
     matchedCsdbKeys.add(cc.cellKey);
@@ -94,6 +96,7 @@ export function correlateCells(
     records.push({
       id: uid('cor'),
       cellKey: cc.cellKey,
+      dumpCellKey: dc.cellKey,
       csdbCellName: cc.cellName,
       dumpCellName: dc.cellName,
       siteCode: cc.siteCode,
@@ -126,7 +129,7 @@ export function correlateCells(
     if (cgi) pushMap(byCgi, `${dc.tech}|${cgi}`, dc);
     const nId = dc.lte?.enbId || dc.nr?.gnbId || dc.umts?.rncId || '';
     if (nId && dc.localCellId) pushMap(byNodeIdCell, `${dc.tech}|${nId}|${normalizeId(dc.localCellId)}`, dc);
-    pushMap(byNormName, normalizeCellName(dc.cellName), dc);
+    if (dc.cellName) pushMap(byNormName, `${dc.tech}|${normalizeCellName(dc.cellName)}`, dc);
     const pci = dc.lte?.pci ?? dc.nr?.pci ?? dc.umts?.psc;
     const carr = dc.lte?.earfcnDl ?? dc.nr?.arfcnDl ?? dc.umts?.uarfcnDl;
     if (dc.mrbtsId && carr !== null && carr !== undefined && pci !== null && pci !== undefined) {
@@ -140,7 +143,7 @@ export function correlateCells(
     const k2 = cgi ? `${cc.tech}|${cgi}` : '';
     const nId = cc.lte?.enbId || cc.nr?.gnbId || cc.umts?.rncId || '';
     const k3 = nId && cc.localCellId ? `${cc.tech}|${nId}|${normalizeId(cc.localCellId)}` : '';
-    const k4 = normalizeCellName(cc.cellName);
+    const k4 = cc.cellName ? `${cc.tech}|${normalizeCellName(cc.cellName)}` : '';
     const pci = cc.lte?.pci ?? cc.nr?.pci ?? cc.umts?.psc;
     const carr = cc.lte?.earfcnDl ?? cc.nr?.arfcnDl ?? cc.umts?.uarfcnDl;
     const k5 = cc.mrbtsId && carr !== null && carr !== undefined && pci !== null && pci !== undefined ? `${normalizeId(cc.mrbtsId)}|${cc.tech}|${carr}|${pci}` : '';
@@ -151,6 +154,9 @@ export function correlateCells(
     // Detect key conflict: priority 1 points to a different cell than cell name
     if (c1.length === 1 && c4.length === 1 && c1[0].cellKey !== c4[0].cellKey) {
       matchedCsdbKeys.add(cc.cellKey);
+      // Both candidates belong to this conflict. Do not also report them as "dump only".
+      conflictDumpKeys.add(c1[0].cellKey);
+      conflictDumpKeys.add(c4[0].cellKey);
       records.push({
         id: uid('cor'),
         cellKey: cc.cellKey,
@@ -178,7 +184,7 @@ export function correlateCells(
     if (c5.length === 1) { tryMatch(cc, c5[0], 'MRBTS + Carrier + PCI/PSC', 0.80); continue; }
 
     // Unmatched CSDB cell
-    const nodeInScope = (cc.mrbtsId && dumpScopeNodes.has(normalizeId(cc.mrbtsId))) || (cc.wbtsId && dumpScopeNodes.has(`WBTS:${normalizeId(cc.wbtsId)}`));
+    const nodeInScope = (cc.mrbtsId && dumpScopeNodes.has(`${cc.tech}|${normalizeId(cc.mrbtsId)}`)) || (cc.wbtsId && dumpScopeNodes.has(`${cc.tech}|WBTS:${normalizeId(cc.wbtsId)}`));
     records.push({
       id: uid('cor'),
       cellKey: cc.cellKey,
@@ -186,7 +192,7 @@ export function correlateCells(
       siteCode: cc.siteCode,
       mrbtsId: cc.mrbtsId,
       tech: cc.tech,
-      bucket: nodeInScope || dumpScopeNodes.size === 0 ? 'csdb_only' : 'node_not_in_dump_scope',
+      bucket: nodeInScope ? 'csdb_only' : 'node_not_in_dump_scope',
       diffs: [],
       note: nodeInScope ? 'Node is in dump, but cell is missing from dump.' : 'Node not in loaded dump scope (not reported as missing from network).',
     });
@@ -194,10 +200,11 @@ export function correlateCells(
 
   // Remaining dump-only cells
   for (const dc of dumpCells) {
-    if (matchedDumpKeys.has(dc.cellKey)) continue;
+    if (matchedDumpKeys.has(dc.cellKey) || conflictDumpKeys.has(dc.cellKey)) continue;
     records.push({
       id: uid('cor'),
       cellKey: dc.cellKey,
+      dumpCellKey: dc.cellKey,
       dumpCellName: dc.cellName,
       siteCode: dc.siteCode || dc.mrbtsId || 'UNKNOWN',
       mrbtsId: dc.mrbtsId,
@@ -223,11 +230,13 @@ export function compareCellFields(cc: Cell, dc: Cell, tiltToleranceDeg = 0.5): C
   };
 
   if (cc.tech === '4G') {
+    check('RSI', cc.lte?.rsi, dc.lte?.rsi, undefined, 'warn');
     check('PCI', cc.lte?.pci, dc.lte?.pci, undefined, 'error');
     check('TAC', cc.lte?.tac, dc.lte?.tac, undefined, 'error');
     check('EARFCN DL', cc.lte?.earfcnDl, dc.lte?.earfcnDl, undefined, 'error');
     check('BW (MHz)', cc.lte?.dlBwMHz, dc.lte?.dlBwMHz, 0.1, 'warn');
   } else if (cc.tech === '5G') {
+    check('RSI', cc.nr?.rsi, dc.nr?.rsi, undefined, 'warn');
     check('PCI', cc.nr?.pci, dc.nr?.pci, undefined, 'error');
     check('TAC', cc.nr?.tac, dc.nr?.tac, undefined, 'error');
     check('NR-ARFCN', cc.nr?.arfcnDl, dc.nr?.arfcnDl, undefined, 'error');
@@ -238,7 +247,7 @@ export function compareCellFields(cc: Cell, dc: Cell, tiltToleranceDeg = 0.5): C
     check('UARFCN', cc.umts?.uarfcnDl, dc.umts?.uarfcnDl, undefined, 'error');
   }
   check('Cell Name', cc.cellName, dc.cellName, undefined, 'info');
-  check('Admin State', cc.adminState, dc.adminState, undefined, 'warn');
+  if (cc.adminState !== 'Unknown' && dc.adminState !== 'Unknown') check('Admin State', cc.adminState, dc.adminState, undefined, 'warn');
   check('Electrical Tilt (deg)', cc.elecTiltDeg, dc.elecTiltDeg, tiltToleranceDeg, 'warn');
   return diffs;
 }

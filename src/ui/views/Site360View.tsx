@@ -12,15 +12,17 @@ interface Site360ViewProps {
   onSelectSite: (siteKey: string) => void;
   onSelectCell: (cellKey: string) => void;
   onOpenSitesMap?: (siteKey: string) => void;
+  onApplySwap: (siteKey: string) => void;
 }
 
 export const Site360View: React.FC<Site360ViewProps> = ({
   project,
   selection,
-  kpiId = 'LTE_CSSR',
+  kpiId = '',
   onSelectSite,
   onSelectCell,
   onOpenSitesMap,
+  onApplySwap,
 }) => {
   const [mapType, setMapType] = useState<GoogleMapTypeId>('hybrid');
 
@@ -29,7 +31,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
     || project.sites[0];
 
   const miniFilters = useMemo<AppFilters>(
-    () => ({ search: '', tech: 'ALL', kpiId, period: 'ALL' }),
+    () => ({ search: '', tech: 'ALL', kpiId }),
     [kpiId]
   );
 
@@ -43,7 +45,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
 
   const siteCells = project.cells.filter(c => c.siteKey === site.siteKey);
   const siteCellKeys = new Set(siteCells.map(c => c.cellKey));
-  const siteVios = project.violations.filter(v => v.cells.some(ck => siteCellKeys.has(ck)));
+  const siteVios = project.violations.filter(v => !v.excepted && v.cells.some(ck => siteCellKeys.has(ck)));
   const hasValidCoords = site.lat !== null && site.lon !== null && Math.abs(site.lat) <= 90 && Math.abs(site.lon) <= 180;
   const gmapsAvailable = canUseGoogleMaps();
 
@@ -73,14 +75,15 @@ export const Site360View: React.FC<Site360ViewProps> = ({
             onChange={e => onSelectSite(e.target.value)}
             className="h-8 px-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
           >
-            {project.sites.map(s => <option key={s.siteKey} value={s.siteKey}>{s.siteCode} — {s.region}</option>)}
+            {project.sites.map(s => <option key={s.siteKey} value={s.siteKey}>{s.siteCode} {s.region}</option>)}
           </select>
         </div>
       </div>
 
       {site.coordIssue && (
         <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
-          Coordinate check: {site.coordIssue}
+          Coordinate check: {site.coordIssue}.
+          {site.swapSuggested && <button onClick={() => onApplySwap(site.siteKey)} className="ml-2 font-medium underline">Swap latitude and longitude</button>}
         </div>
       )}
 
@@ -97,7 +100,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
           <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-[var(--rnis-accent)]" />
-              Site Location (Google Maps)
+              Site Location
             </div>
             <div className="flex items-center gap-2">
               {gmapsAvailable && hasValidCoords && (
@@ -150,7 +153,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
                 </div>
                 <p className="text-slate-500 max-w-xs">
                   {hasValidCoords
-                    ? 'Google Maps is unavailable offline or without a configured API key.'
+                    ? 'Google Maps needs the web version and an API key. The offline map is always available.'
                     : 'This site is missing valid latitude/longitude coordinates.'}
                 </p>
                 {onOpenSitesMap && (

@@ -3,8 +3,8 @@ import { DEFAULT_KPI_CATALOG, type KpiCatalogEntry } from '../config/defaults';
 import { escapeHtml, escapeXml } from '../core/security';
 import { buildSectorRingPolygon, computeAdaptiveSiteRadii, sectorLabelPoint } from '../geo/geodesy';
 import { bandApproxFreqMHz, hexToKmlColor } from '../model/bands';
-import type { Cell, KpiCellSummary, ProblemArea, RuleViolation, Site, Tech, WorstCellScore } from '../model/types';
-import { renderLegendPng, renderTitleBlockPng, type LegendSpec } from './legendCanvas';
+import type { Cell, KpiCellSummary, ProblemArea, ProjectState, Relation, RuleViolation, Site, Tech, WorstCellScore } from '../model/types';
+import { canDraw, renderLegendPng, renderTitleBlockPng, type LegendSpec } from './legendCanvas';
 
 export interface KmlExportOptions {
   projectName: string;
@@ -20,6 +20,19 @@ export interface KmlExportOptions {
   includeNeighbors: boolean;
   includeLabels: boolean;
   maxWebSafeFeatures?: number;
+  /** Empty or missing means everything. */
+  regions?: string[];
+  cellKeys?: string[];
+  clusters?: string[];
+  bands?: string[];
+  /** Only cells whose selected KPI is in one of these classes. */
+  kpiClasses?: KpiCellSummary['status'][];
+  /** Rank the worst list by the selected KPI (default) or by the overall Worst Cell Score. */
+  worstBy?: 'kpi' | 'wcs';
+  includeSitePins?: boolean;
+  includeTopWorst?: boolean;
+  relations?: Relation[];
+  maxLines?: number;
 }
 
 export interface KmlPaletteColors {
@@ -83,7 +96,18 @@ export function buildKmlDocument(
   const warnings: string[] = [];
   const palette = getPalette(options.palette);
   const kpi = catalog.find(k => k.id === options.kpiId);
-  const filteredCells = cells.filter(c => options.includeTechs.includes(c.tech) && c.lat !== null && c.lon !== null);
+  const inList = (list: string[] | undefined, v: string) => !list?.length || list.includes(v);
+  const statusOf = new Map(kpiSummaries.filter(s => s.kpiId === options.kpiId).map(s => [s.cellKey, s.status]));
+  const validPos = (x: { lat: number | null; lon: number | null }): x is { lat: number; lon: number } => x.lat !== null && x.lon !== null && Math.abs(x.lat) <= 90 && Math.abs(x.lon) <= 180;
+  const only = options.cellKeys?.length ? new Set(options.cellKeys) : null;
+  const inScope = cells.filter(c => (!only || only.has(c.cellKey)) && options.includeTechs.includes(c.tech) && inList(options.regions, c.region) && inList(options.clusters, c.cluster) && inList(options.bands, c.band)
+    && (!options.kpiClasses?.length || options.kpiClasses.includes(statusOf.get(c.cellKey) ?? 'no_data')));
+  const filteredCells = inScope.filter(validPos);
+  if (inScope.length > filteredCells.length) warnings.push(`${inScope.length - filteredCells.length} cell(s) have no valid coordinates and are not in the file.`);
+  if (!filteredCells.length) warnings.push('No cell matches the selected filters.');
+  const cellKeys = new Set(filteredCells.map(c => c.cellKey));
+  const siteKeys = new Set(filteredCells.map(c => c.siteKey));
+  const filtered = cellKeys.size < cells.length;
   const siteRadii = computeAdaptiveSiteRadii(sites, options.radiusMode);
   const allBands = [...new Set(filteredCells.map(c => c.band))].sort((a, b) => bandApproxFreqMHz(a) - bandApproxFreqMHz(b));
 
@@ -96,6 +120,7 @@ export function buildKmlDocument(
 
   const vioByCell = new Map<string, RuleViolation[]>();
   for (const v of violations) {
+    if (v.excepted) continue;
     for (const ck of v.cells) {
       const arr = vioByCell.get(ck) || [];
       arr.push(v);
@@ -110,15 +135,25 @@ export function buildKmlDocument(
     classCounts[st]++;
   }
 
-  const topWorstList = worstCells
-    .filter(w => filteredCells.some(c => c.cellKey === w.cellKey))
+  const byKpi = options.worstBy !== 'wcs' && Boolean(kpi);
+  const classRank = { critical: 0, bad: 1, warning: 2, good: 3, low_samples: 9, no_data: 9 };
+  const worstRanked: { cellKey: string; cellName: string; wcs: number }[] = byKpi
+    ? filteredCells
+      .map(c => ({ c, s: kpiMap.get(c.cellKey) }))
+      // The thematic legend must list the worst cells of the KPI it shows
+      .filter((x): x is { c: typeof x.c; s: KpiCellSummary } => Boolean(x.s && x.s.value !== null && classRank[x.s.status] < 3))
+      .sort((a, b) => classRank[a.s.status] - classRank[b.s.status] || (kpi!.direction === 'higher_better' ? a.s.value! - b.s.value! : b.s.value! - a.s.value!) || b.s.failures - a.s.failures)
+      .map(x => ({ cellKey: x.c.cellKey, cellName: x.c.cellName, wcs: wcsMap.get(x.c.cellKey)?.wcs ?? 0 }))
+    : worstCells.filter(w => cellKeys.has(w.cellKey) && w.wcs > 0);
+  const topWorstList = worstRanked
     .slice(0, options.topN)
     .map((w, idx) => {
       const s = kpiMap.get(w.cellKey);
       return {
         rank: idx + 1,
         cellName: w.cellName,
-        value: s && s.value !== null ? `${s.value}${kpi?.unit || ''}` : `WCS ${w.wcs}`,
+        cellKey: w.cellKey,
+        value: byKpi && s && s.value !== null ? `${s.value}${kpi?.unit || ''}` : `WCS ${w.wcs}`,
         samples: s?.samples ?? 0,
       };
     });
@@ -131,13 +166,13 @@ export function buildKmlDocument(
     classes: [
       { label: 'Critical', range: kpi ? `${kpi.direction === 'higher_better' ? '≤' : '≥'} ${kpi.critical}${kpi.unit}` : '-', color: palette.critical, count: classCounts.critical },
       { label: 'Bad', range: kpi ? `${kpi.direction === 'higher_better' ? '<' : '>'} ${kpi.bad}${kpi.unit}` : '-', color: palette.bad, count: classCounts.bad },
-      { label: 'Warning', range: kpi ? `${kpi.warning}–${kpi.good}${kpi.unit}` : '-', color: palette.warning, count: classCounts.warning },
+      { label: 'Warning', range: kpi ? `${Math.min(kpi.bad, kpi.good)} to ${Math.max(kpi.bad, kpi.good)}${kpi.unit}` : '-', color: palette.warning, count: classCounts.warning },
       { label: 'Good', range: kpi ? `${kpi.direction === 'higher_better' ? '≥' : '≤'} ${kpi.good}${kpi.unit}` : '-', color: palette.good, count: classCounts.good },
       { label: 'Low samples', range: kpi ? `< ${kpi.minSamples}` : '-', color: palette.lowSamples, count: classCounts.low_samples },
       { label: 'No data', range: 'Missing', color: palette.noData, count: classCounts.no_data },
     ],
     topWorst: topWorstList,
-    note: 'Sector shapes are symbolic representations, not predicted RF coverage.',
+    note: 'Sector shapes are symbols, not RF coverage.',
   };
 
   const parts: string[] = [];
@@ -158,6 +193,7 @@ export function buildKmlDocument(
     ['cls_top_worst', palette.critical, '#FFFFFF', 3],
     ['cls_area_hull', '#DC2626', '#DC2626', 2.5],
     ['cls_vio_line', '#EA580C', '#EA580C', 3],
+    ['cls_nbr_line', '#2563EB', '#2563EB', 1.2],
   ];
   for (const [id, fillHex, strokeHex, strokeW] of styleEntries) {
     const fillAlpha = id === 'cls_area_hull' ? '33' : id === 'cls_top_worst' ? 'd9' : 'b3';
@@ -173,7 +209,7 @@ export function buildKmlDocument(
     parts.push(`<ScreenOverlay><name>Legend</name><Icon><href>files/legend.png</href></Icon><overlayXY x="0" y="0" xunits="fraction" yunits="fraction"/><screenXY x="0.01" y="0.04" xunits="fraction" yunits="fraction"/><size x="0" y="0" xunits="pixels" yunits="pixels"/></ScreenOverlay>`);
     parts.push(`<ScreenOverlay><name>Title</name><Icon><href>files/title.png</href></Icon><overlayXY x="0" y="1" xunits="fraction" yunits="fraction"/><screenXY x="0.01" y="0.98" xunits="fraction" yunits="fraction"/><size x="0" y="0" xunits="pixels" yunits="pixels"/></ScreenOverlay>`);
   } else if (options.profile === 'web_safe' && sites.length > 0) {
-    const s0 = sites.find(s => s.lat !== null && s.lon !== null);
+    const s0 = filteredCells[0];
     if (s0) {
       const htmlLegend = `<table style="border-collapse:collapse;font-family:sans-serif;font-size:11px;"><tr><th colspan="2" style="text-align:left;padding:4px;">${escapeHtml(legendSpec.title)}</th></tr>${legendSpec.classes.map(cl => `<tr><td style="background:${cl.color};width:14px;">&nbsp;</td><td style="padding:2px 6px;">${escapeHtml(cl.label)} (${escapeHtml(cl.range)}): ${cl.count}</td></tr>`).join('')}</table>`;
       parts.push(`<Placemark><name>${escapeXml(`Legend: ${kpi?.name || 'Cells'} (${filteredCells.length} cells)`)}</name><description><![CDATA[${htmlLegend}]]></description><Point><coordinates>${s0.lon},${s0.lat},0</coordinates></Point></Placemark>`);
@@ -182,14 +218,31 @@ export function buildKmlDocument(
 
   let featureCount = 0;
 
+  if (options.includeSitePins !== false) {
   parts.push(`<Folder><name>Sites</name>`);
   for (const s of sites) {
-    if (s.lat === null || s.lon === null) continue;
+    if (!validPos(s) || (filtered && !siteKeys.has(s.siteKey))) continue;
     featureCount++;
     const desc = `<b>${escapeHtml(s.siteCode)}</b> · ${escapeHtml(s.siteName)}<br/>Region: ${escapeHtml(s.region)} · Cluster: ${escapeHtml(s.cluster)}<br/>Type: ${escapeHtml(s.siteType)} · Nodes: ${escapeHtml(s.nodes.map(n => n.mrbtsId || n.wbtsId).filter(Boolean).join(', '))}`;
     parts.push(`<Placemark><name>${escapeXml(s.siteCode)}</name><description><![CDATA[${desc}]]></description><Point><coordinates>${s.lon},${s.lat},0</coordinates></Point></Placemark>`);
   }
   parts.push(`</Folder>`);
+  }
+
+  const byKey = new Map<string, Cell>(cells.map(c => [c.cellKey, c]));
+  if (options.includeTopWorst !== false && topWorstList.length) {
+    parts.push(`<Folder><name>${escapeXml(`Top ${topWorstList.length} worst cells (${byKpi ? kpi!.name : 'Worst Cell Score'})`)}</name>`);
+    for (const w of topWorstList) {
+      const c = byKey.get(w.cellKey);
+      if (!c || !validPos(c)) continue;
+      const { innerM, outerM } = computeCellRingRadii(c, allBands, (siteRadii.get(c.siteKey) ?? 400) * 1.15);
+      const ringTxt = buildSectorRingPolygon(c.lat, c.lon, c.azimuthDeg, c.beamwidthDeg, innerM, outerM, c.isOmni, 5).map(([lo, la]) => `${lo},${la},0`).join(' ');
+      const lbl = sectorLabelPoint(c.lat, c.lon, c.azimuthDeg, innerM, outerM, c.isOmni);
+      featureCount++;
+      parts.push(`<Placemark><name>${escapeXml(`#${w.rank} ${w.cellName}: ${w.value}`)}</name><styleUrl>#cls_top_worst</styleUrl><description>${escapeXml(`${c.siteCode}, ${c.tech} ${c.band}, ${w.samples} samples`)}</description><MultiGeometry><Polygon><altitudeMode>clampToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ringTxt}</coordinates></LinearRing></outerBoundaryIs></Polygon><Point><coordinates>${lbl.lon},${lbl.lat},0</coordinates></Point></MultiGeometry></Placemark>`);
+    }
+    parts.push(`</Folder>`);
+  }
 
   for (const tech of options.includeTechs) {
     const tCells = filteredCells.filter(c => c.tech === tech);
@@ -211,7 +264,7 @@ export function buildKmlDocument(
         const coordStr = ring.map(([lo, la]) => `${lo},${la},0`).join(' ');
         const pciOrPsc = c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '-';
         const earfcn = c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? '-';
-        const balloon = `<div style="font-family:sans-serif;font-size:11px;max-width:320px;"><b>${escapeHtml(c.cellName)}</b><table style="border-collapse:collapse;margin-top:6px;width:100%;"><tr><td>Site / MRBTS</td><td>${escapeHtml(c.siteCode)} / ${escapeHtml(c.mrbtsId || c.wbtsId || '-')}</td></tr><tr><td>Tech / Band</td><td>${escapeHtml(c.tech)} / ${escapeHtml(c.band)}</td></tr><tr><td>Azimuth / Tilt</td><td>${c.isOmni ? 'OMNI' : (c.azimuthDeg === null ? 'MISSING' : `${c.azimuthDeg}°`)} / E:${c.elecTiltDeg ?? '-'}° M:${c.mechTiltDeg ?? '-'}°</td></tr><tr><td>PCI / Carrier</td><td>${escapeHtml(pciOrPsc)} / ${escapeHtml(earfcn)}</td></tr><tr><td>${escapeHtml(kpi?.name || 'KPI')}</td><td>${ks && ks.value !== null ? `${ks.value}${kpi?.unit || ''} (${ks.status}, n=${ks.samples})` : 'No data'}</td></tr><tr><td>WCS / Violations</td><td>${wcs ? wcs.wcs : '-'} / ${cVios.length}</td></tr></table><div style="color:#64748b;font-size:10px;margin-top:4px;">Symbol only — not predicted RF coverage.</div></div>`;
+        const balloon = `<div style="font-family:sans-serif;font-size:11px;max-width:320px;"><b>${escapeHtml(c.cellName)}</b><table style="border-collapse:collapse;margin-top:6px;width:100%;"><tr><td>Site / MRBTS</td><td>${escapeHtml(c.siteCode)} / ${escapeHtml(c.mrbtsId || c.wbtsId || '-')}</td></tr><tr><td>Tech / Band</td><td>${escapeHtml(c.tech)} / ${escapeHtml(c.band)}</td></tr><tr><td>Azimuth / Tilt</td><td>${c.isOmni ? 'OMNI' : (c.azimuthDeg === null ? 'MISSING' : `${c.azimuthDeg}°`)} / E:${c.elecTiltDeg ?? '-'}° M:${c.mechTiltDeg ?? '-'}°</td></tr><tr><td>PCI / Carrier</td><td>${escapeHtml(pciOrPsc)} / ${escapeHtml(earfcn)}</td></tr><tr><td>${escapeHtml(kpi?.name || 'KPI')}</td><td>${ks && ks.value !== null ? `${ks.value}${kpi?.unit || ''} (${ks.status}, n=${ks.samples})` : 'No data'}</td></tr><tr><td>WCS / Violations</td><td>${wcs ? wcs.wcs : '-'} / ${cVios.length}</td></tr></table><div style="color:#64748b;font-size:10px;margin-top:4px;">Symbol only, not predicted RF coverage.</div></div>`;
 
         featureCount++;
         parts.push(`<Placemark>`);
@@ -230,7 +283,7 @@ export function buildKmlDocument(
   if (options.includeProblemAreas && problemAreas.length > 0) {
     parts.push(`<Folder><name>Problem areas</name>`);
     for (const pa of problemAreas) {
-      if (pa.hullPolygon.length < 3) continue;
+      if (pa.hullPolygon.length < 3 || (filtered && !pa.cellKeys.some(k => cellKeys.has(k)))) continue;
       featureCount++;
       const hullStr = pa.hullPolygon.map(([lo, la]) => `${lo},${la},0`).join(' ');
       const desc = `<b>${escapeHtml(pa.spatialClass)}</b><br/>${escapeHtml(pa.title)}<br/>Degraded sites: ${pa.degradedSites} / ${pa.totalSitesInHull} (${Math.round(pa.degradedShare * 100)}%)<br/>Onset: ${escapeHtml(pa.onsetTime)}`;
@@ -240,9 +293,11 @@ export function buildKmlDocument(
   }
 
   if (options.includeViolations && violations.length > 0) {
-    const cellMap = new Map<string, Cell>();
-    for (const c of cells) cellMap.set(c.cellKey, c);
-    const pairVios = violations.filter(v => v.cells.length >= 2).slice(0, 500);
+    const cellMap = byKey;
+    const maxLines = options.maxLines ?? 2000;
+    const allPairs = violations.filter(v => !v.excepted && v.cells.length >= 2 && v.cells.some(k => cellKeys.has(k)));
+    const pairVios = allPairs.slice(0, maxLines);
+    if (allPairs.length > pairVios.length) warnings.push(`${allPairs.length.toLocaleString()} violation lines found. Only the ${maxLines.toLocaleString()} most severe are drawn. Filter by region or technology to see the rest.`);
     if (pairVios.length > 0) {
       parts.push(`<Folder><name>Rule violations</name>`);
       for (const v of pairVios) {
@@ -254,6 +309,25 @@ export function buildKmlDocument(
       }
       parts.push(`</Folder>`);
     }
+  }
+
+  if (options.includeNeighbors && options.relations?.length) {
+    const maxLines = options.maxLines ?? 2000;
+    const done = new Set<string>();
+    let dropped = 0;
+    parts.push(`<Folder><name>Neighbour relations</name><visibility>0</visibility>`);
+    for (const r of options.relations) {
+      const a = byKey.get(r.srcCellKey), b = r.tgtCellKey ? byKey.get(r.tgtCellKey) : undefined;
+      if (!a || !b || a.siteKey === b.siteKey || !cellKeys.has(a.cellKey) || !validPos(a) || !validPos(b)) continue;
+      const id = [a.cellKey, b.cellKey].sort().join('|');
+      if (done.has(id)) continue;
+      if (done.size >= maxLines) { dropped++; continue; }
+      done.add(id);
+      featureCount++;
+      parts.push(`<Placemark><name>${escapeXml(`${r.type}: ${a.cellName} to ${b.cellName}`)}</name><visibility>0</visibility><styleUrl>#cls_nbr_line</styleUrl><LineString><tessellate>1</tessellate><coordinates>${a.lon},${a.lat},0 ${b.lon},${b.lat},0</coordinates></LineString></Placemark>`);
+    }
+    parts.push(`</Folder>`);
+    if (dropped) warnings.push(`Only ${maxLines.toLocaleString()} neighbour lines are drawn. ${dropped.toLocaleString()} more were left out.`);
   }
 
   parts.push(`</Document></kml>`);
@@ -268,24 +342,19 @@ export function buildKmlDocument(
 }
 
 export async function exportKmzBytes(
-  sites: Site[],
-  cells: Cell[],
-  kpiSummaries: KpiCellSummary[],
-  worstCells: WorstCellScore[],
-  problemAreas: ProblemArea[],
-  violations: RuleViolation[],
+  p: ProjectState,
   options: KmlExportOptions,
   catalog: KpiCatalogEntry[] = DEFAULT_KPI_CATALOG
 ): Promise<{ bytes: Uint8Array; featureCount: number; warnings: string[] }> {
   const { kml, featureCount, legendSpec, warnings } = buildKmlDocument(
-    sites, cells, kpiSummaries, worstCells, problemAreas, violations, options, catalog, options.profile === 'pro'
+    p.sites, p.cells, p.kpiSummaries, p.worstCells, p.problemAreas, p.violations, { ...options, relations: options.relations ?? p.relations }, catalog, options.profile === 'pro' && canDraw()
   );
   const files: Record<string, Uint8Array> = {
     'doc.kml': strToU8(kml),
   };
-  if (options.profile === 'pro' && typeof document !== 'undefined') {
+  if (options.profile === 'pro' && canDraw()) {
     files['files/legend.png'] = await renderLegendPng(legendSpec);
-    files['files/title.png'] = await renderTitleBlockPng(options.projectName, `${options.periodLabel} · ${kpiSummaries.length > 0 ? legendSpec.kpiName : 'Inventory'}`);
+    files['files/title.png'] = await renderTitleBlockPng(options.projectName, `${options.periodLabel} · ${p.kpiSummaries.length > 0 ? legendSpec.kpiName : 'Inventory'}`);
   }
   const bytes = zipSync(files, { level: 6 });
   return { bytes, featureCount, warnings };

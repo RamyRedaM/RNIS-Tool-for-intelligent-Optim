@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_CONFIG, type RnisConfig } from './config/defaults';
 import { generateDemoProject } from './demo/generator';
-import { evaluateRules, computeRuleKpiLinks } from './rules/engine';
-import { analyzeKpis } from './kpi/kpiEngine';
-import { classifyProblemAreas } from './kpi/spatialCluster';
-import { isEncryptedProjectBytes, packProject, RNIS_APP_VERSION, RNIS_SCHEMA_VERSION, unpackProject } from './core/project';
+import { applyCoordinateSwap, applyExceptions, resolveDiff } from './core/pipeline';
+import { mergeConfig } from './config/defaults';
+import type { Commands } from './worker/commands';
+import { isEncryptedProjectBytes, RNIS_APP_VERSION, RNIS_SCHEMA_VERSION, unpackProject } from './core/project';
 import { clearAutosave, loadAutosave, saveAutosave } from './core/storage';
-import { runCancellableInlineJob } from './core/workerClient';
+import { JobCancelled, runCommand } from './core/workerClient';
 import { saveBytesFile, uid } from './core/security';
-import { normalizeState } from './model/identifiers';
 import type { GeoJSONFeature, JobRecord, ProjectState } from './model/types';
 import { TopBar } from './ui/components/TopBar';
 import { Sidebar } from './ui/components/Sidebar';
@@ -85,8 +84,7 @@ export default function App() {
   const [filters, setFilters] = useState<AppFilters>({
     search: '',
     tech: 'ALL',
-    kpiId: DEFAULT_CONFIG.kpiCatalog[0]?.id || 'LTE_CSSR',
-    period: 'ALL',
+    kpiId: DEFAULT_CONFIG.kpiCatalog[0]?.id || '',
   });
   const [selection, setSelection] = useState<SelectionState>({
     siteKey: null,
@@ -107,6 +105,13 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement | null>(null);
   const openFileRef = useRef<HTMLInputElement | null>(null);
   const workerCancelsRef = useRef<Map<string, () => void>>(new Map());
+  /** Kept in memory only, so that Save writes an encrypted project back as encrypted. */
+  const passwordRef = useRef<string>('');
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const configRef = useRef(config);
+  configRef.current = config;
+  const busy = jobs.find((j) => j.status === 'running') ?? null;
 
   const showToast = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setToast({ text, kind });
@@ -164,7 +169,25 @@ export default function App() {
 
   // Debounced autosave to IndexedDB working cache
   useEffect(() => {
+    const accent = config.ui.accentColor;
+    const custom = /^#[0-9a-f]{6}$/i.test(accent) && accent !== DEFAULT_CONFIG.ui.accentColor;
+    for (const v of ['--rnis-accent', '--rnis-accent-hover']) {
+      if (custom) document.documentElement.style.setProperty(v, accent); else document.documentElement.style.removeProperty(v);
+    }
+  }, [config.ui.accentColor]);
+
+  // Warn before the tab closes with unsaved work
+  useEffect(() => {
+    if (!project.isDirty || !project.cells.length) return;
+    const warn = (ev: BeforeUnloadEvent) => { ev.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [project.isDirty, project.cells.length]);
+
+  useEffect(() => {
     if (project.cells.length === 0 && project.mos.length === 0) return;
+    // An encrypted project must not leave a readable copy in the browser cache
+    if (passwordRef.current || !project.isDirty) return;
     const timer = setTimeout(() => {
       saveAutosave(AUTOSAVE_KEY, { project, config });
     }, 1500);
@@ -179,117 +202,106 @@ export default function App() {
     }));
   }, []);
 
+  /** Run one background job. Returns null when it was cancelled or failed; the project is then unchanged. */
+  const run = useCallback(async <K extends keyof Commands>(title: string, cmd: K, payload: Parameters<Commands[K]>[0]): Promise<Awaited<ReturnType<Commands[K]>> | null> => {
+    const id = uid('job');
+    setJobs((prev) => [{ id, title, status: 'running' as const, done: 0, total: 100, unit: '', startedAt: new Date().toISOString(), note: 'Starting' }, ...prev].slice(0, 30));
+    const finish = (status: JobRecord['status'], note: string) => {
+      workerCancelsRef.current.delete(id);
+      setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, status, note, done: status === 'completed' ? j.total ?? 0 : j.done, finishedAt: new Date().toISOString() } : j)));
+    };
+    const handle = runCommand(cmd, payload, (done, total, note) => setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, done, total, note } : j))));
+    workerCancelsRef.current.set(id, handle.cancel);
+    try {
+      const out = await handle.promise;
+      finish('completed', 'Completed');
+      return out;
+    } catch (e) {
+      const cancelled = e instanceof JobCancelled;
+      finish(cancelled ? 'cancelled' : 'error', (e as Error).message);
+      showToast(cancelled ? `${title} was cancelled. Nothing was changed.` : `${title} failed: ${(e as Error).message}`, cancelled ? 'info' : 'error');
+      return null;
+    }
+  }, [showToast]);
+
+  const analyse = useCallback(async (p: ProjectState, cfg: RnisConfig): Promise<boolean> => {
+    const next = await run('Analysis', 'analyse', { project: p, config: cfg });
+    if (next) setProject(next);
+    return Boolean(next);
+  }, [run]);
+
+  const handleRecalculate = useCallback(async () => {
+    if (await analyse(projectRef.current, configRef.current)) showToast('KPIs, problem areas and rules were recalculated with the current settings.');
+  }, [analyse, showToast]);
+
+  /** Store an import, then calculate everything that depends on it. */
+  const handleCommitImport = useCallback(async (p: ProjectState, action: string, detail: string) => {
+    const now = new Date().toISOString();
+    const next = { ...p, auditLog: [...p.auditLog, { id: uid('aud'), ts: now, action, detail }] };
+    setProject(next);
+    await analyse(next, configRef.current);
+  }, [analyse]);
+
+  const okToReplace = useCallback(() => !projectRef.current.isDirty || !projectRef.current.cells.length
+    || window.confirm('The current project has unsaved changes. Replace it anyway?'), []);
+
   const handleLoadDemo = useCallback((kind: 'clean' | 'faulty') => {
+    if (!okToReplace()) return;
+    passwordRef.current = '';
     const demo = generateDemoProject(kind, 48, config);
     setProject(demo);
     setSelection({ siteKey: null, cellKey: null, violationId: null, problemAreaId: null });
-    showToast(`Loaded synthetic ${kind} demo network (${demo.sites.length} sites, ${demo.cells.length} cells).`);
-  }, [config, showToast]);
-
-  const handleRunRulesAndKpis = useCallback(() => {
-    setProject((prev) => {
-      const kpiRes = analyzeKpis(prev.cells, prev.kpiRawPoints, config.kpiCatalog);
-      const areaRes = classifyProblemAreas(prev.sites, prev.cells, kpiRes.summaries, config.kpiCatalog);
-      const ruleRes = evaluateRules(prev.sites, prev.cells, prev.relations, config, prev.ruleExceptions);
-      const links = computeRuleKpiLinks(ruleRes.violations, kpiRes.summaries, config.kpiCatalog);
-      const now = new Date().toISOString();
-      return {
-        ...prev,
-        kpiSummaries: kpiRes.summaries,
-        worstCells: kpiRes.worstCells,
-        problemAreas: areaRes,
-        violations: ruleRes.violations,
-        ruleSummaries: ruleRes.summaries,
-        ruleKpiLinks: links,
-        resultsStale: false,
-        modified: now,
-        auditLog: [
-          ...prev.auditLog,
-          { id: uid('aud'), ts: now, action: 'ANALYSIS_RERUN', detail: `Evaluated ${ruleRes.violations.length} violations, ${areaRes.length} problem area(s), ${links.length} rule-KPI links.` },
-        ],
-      };
-    });
-    showToast('Rule audit, KPI analysis, and spatial classification re-computed.');
-  }, [config, showToast]);
+    showToast(`Loaded the ${kind} demo network (${demo.sites.length} sites, ${demo.cells.length} cells).`);
+  }, [config, okToReplace, showToast]);
 
   const handleResolveDiff = useCallback((corId: string, field: string, action: 'accepted_dump' | 'kept_csdb' | 'flagged') => {
+    setProject((prev) => resolveDiff(prev, corId, field, action, config));
+  }, [config]);
+
+  const handleApplySwap = useCallback((siteKey: string) => {
     setProject((prev) => {
-      let updatedDumpVal: string | number | null | undefined;
-      let targetCellKey: string | undefined;
-      const correlations = prev.correlations.map((c) => {
-        if (c.id !== corId) return c;
-        targetCellKey = c.cellKey;
-        const diffs = c.diffs.map((d) => {
-          if (d.field !== field) return d;
-          updatedDumpVal = d.dumpValue;
-          return { ...d, resolution: action };
-        });
-        return { ...c, diffs };
-      });
-      const cells = action === 'accepted_dump' && targetCellKey && updatedDumpVal !== undefined
-        ? prev.cells.map((cell) => {
-            if (cell.cellKey !== targetCellKey) return cell;
-            const fk = field.toLowerCase();
-            if (fk === 'pci' && cell.lte) return { ...cell, lte: { ...cell.lte, pci: Number(updatedDumpVal) } };
-            if (fk === 'pci' && cell.nr) return { ...cell, nr: { ...cell.nr, pci: Number(updatedDumpVal) } };
-            if (fk === 'tac' && cell.lte) return { ...cell, lte: { ...cell.lte, tac: String(updatedDumpVal) } };
-            if (fk === 'tac' && cell.nr) return { ...cell, nr: { ...cell.nr, tac: String(updatedDumpVal) } };
-            if ((fk === 'earfcn dl' || fk === 'earfcndl') && cell.lte) return { ...cell, lte: { ...cell.lte, earfcnDl: Number(updatedDumpVal) } };
-            if (fk === 'nr-arfcn' && cell.nr) return { ...cell, nr: { ...cell.nr, arfcnDl: Number(updatedDumpVal) } };
-            if (fk === 'psc' && cell.umts) return { ...cell, umts: { ...cell.umts, psc: Number(updatedDumpVal) } };
-            if (fk === 'lac' && cell.umts) return { ...cell, umts: { ...cell.umts, lac: String(updatedDumpVal) } };
-            if (fk === 'rsi' && cell.lte) return { ...cell, lte: { ...cell.lte, rsi: Number(updatedDumpVal) } };
-            if (fk === 'electrical tilt (deg)' || fk === 'electiltdeg') return { ...cell, elecTiltDeg: Number(updatedDumpVal) };
-            if (fk === 'azimuthdeg') return { ...cell, azimuthDeg: Number(updatedDumpVal) };
-            if (fk === 'admin state' || fk === 'adminstate') return { ...cell, adminState: normalizeState(String(updatedDumpVal)) };
-            if (fk === 'cell name') return { ...cell, cellName: String(updatedDumpVal) };
-            return cell;
-          })
-        : prev.cells;
-      const now = new Date().toISOString();
-      return {
-        ...prev,
-        correlations,
-        cells,
-        isDirty: true,
-        resultsStale: action === 'accepted_dump' ? true : prev.resultsStale,
-        auditLog: [...prev.auditLog, { id: uid('aud'), ts: now, action: 'CORR_RESOLVED', detail: `${corId} ${field} -> ${action}` }],
-      };
+      const next = applyCoordinateSwap(prev, siteKey, config);
+      return { ...next, auditLog: [...next.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'COORD_SWAPPED', detail: `Swapped latitude and longitude of ${siteKey.replace('SITE:', '')}.` }] };
     });
-  }, []);
+    showToast('Latitude and longitude swapped. Recalculate to refresh the results.');
+  }, [config, showToast]);
 
   const handleVerifyParam = useCallback((field: string) => {
+    // Stored in the settings, so the confirmation survives the next import and analysis
+    setConfig((prev) => ({ ...prev, paramDictionaryNokia: prev.paramDictionaryNokia.map((e) => (e.field === field ? { ...e, userVerified: true } : e)) }));
     setProject((prev) => ({
       ...prev,
-      paramResolver: prev.paramResolver.map((p) => p.field === field ? { ...p, userVerified: true } : p),
+      paramResolver: prev.paramResolver.map((p) => p.field === field ? { ...p, userVerified: true, confidence: 'A' as const } : p),
       isDirty: true,
       auditLog: [...prev.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'PARAM_VERIFIED', detail: `User verified parameter mapping for ${field}.` }],
     }));
   }, []);
 
-  const handleAddException = useCallback((vioId: string, reason: string) => {
+  const handleAddException = useCallback((vioId: string, reason: string, expiryDate: string) => {
     setProject((prev) => {
       const target = prev.violations.find((v) => v.id === vioId);
       if (!target) return prev;
       const now = new Date().toISOString();
-      return {
+      return applyExceptions({
         ...prev,
-        ruleExceptions: [...prev.ruleExceptions, {
-          id: uid('exc'),
-          violationId: target.id,
-          ruleId: target.ruleId,
-          cells: target.cells,
-          reason,
-          expiryDate: new Date(Date.now() + 90 * 86400_000).toISOString().slice(0, 10),
-          createdAt: now,
-        }],
-        violations: prev.violations.map((v) => v.id === vioId ? { ...v, excepted: true, exceptionReason: reason } : v),
-        isDirty: true,
-        auditLog: [...prev.auditLog, { id: uid('aud'), ts: now, action: 'RULE_EXCEPTION', detail: `Excepted ${target.ruleId} (${target.cells.join(', ')}): ${reason}` }],
-      };
+        ruleExceptions: [...prev.ruleExceptions, { id: uid('exc'), violationId: target.id, ruleId: target.ruleId, cells: target.cells, reason, expiryDate, createdAt: now }],
+        auditLog: [...prev.auditLog, { id: uid('aud'), ts: now, action: 'RULE_EXCEPTION', detail: `Accepted ${target.ruleId} (${target.cellNames.join(', ')}) until ${expiryDate}: ${reason}` }],
+      });
     });
-    showToast('Rule exception recorded in audit log.');
+    showToast('Exception saved.');
   }, [showToast]);
+
+  const handleRemoveException = useCallback((vioId: string) => {
+    setProject((prev) => {
+      const v = prev.violations.find((x) => x.id === vioId);
+      if (!v) return prev;
+      return applyExceptions({
+        ...prev,
+        ruleExceptions: prev.ruleExceptions.filter((e) => !(e.ruleId === v.ruleId && e.cells.length === v.cells.length && e.cells.every((c) => v.cells.includes(c)))),
+        auditLog: [...prev.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'EXCEPTION_REMOVED', detail: `${v.ruleId} (${v.cellNames.join(', ')})` }],
+      });
+    });
+  }, []);
 
   const handleLoadGeoJson = useCallback((name: string, features: GeoJSONFeature[]) => {
     setProject((prev) => ({
@@ -307,14 +319,15 @@ export default function App() {
       ...prev,
       isDirty: true,
       resultsStale: prev.cells.length > 0 ? true : prev.resultsStale,
-      auditLog: [...prev.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'CONFIG_UPDATED', detail: 'Updated settings JSON. Analysis marked stale.' }],
+      auditLog: [...prev.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'CONFIG_UPDATED', detail: 'Settings changed. Results are out of date until recalculated.' }],
     }));
-    showToast('Settings saved. Re-run Rules/KPIs to refresh results.');
+    showToast('Settings saved. Press Recalculate to refresh the results.');
   }, [showToast]);
 
   const handleSaveProject = useCallback(async () => {
     try {
-      const bytes = await packProject(project, config, { mode: 'full' });
+      const bytes = await run('Save project', 'saveProject', { project, config, mode: 'full', password: passwordRef.current || undefined });
+      if (!bytes) return;
       const safeName = project.name.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'rnis_project';
       await saveBytesFile(bytes, `${safeName}.rnisproj`, 'application/zip', 'RNIS Project Archive', '.rnisproj');
       setProject((prev) => ({
@@ -323,16 +336,19 @@ export default function App() {
         auditLog: [...prev.auditLog, { id: uid('aud'), ts: new Date().toISOString(), action: 'PROJECT_SAVED', detail: `Saved ${safeName}.rnisproj (${bytes.byteLength} bytes).` }],
       }));
       clearAutosave(AUTOSAVE_KEY);
-      showToast(`Saved ${safeName}.rnisproj.`);
+      showToast(`Saved ${safeName}.rnisproj${passwordRef.current ? ' (encrypted)' : ''}.`);
     } catch (e) {
+      if ((e as Error).name === 'AbortError') return; // the save dialog was closed
       showToast((e as Error).message, 'error');
     }
-  }, [project, config, showToast]);
+  }, [project, config, run, showToast]);
 
   const finishOpenProject = useCallback(async (bytes: Uint8Array, fileName: string, password?: string) => {
     try {
       const { state, config: loadedCfg, warnings, integrityOk } = await unpackProject(bytes, password);
-      setProject(state);
+      setProject({ ...state, auditLog: [...state.auditLog, ...warnings.map((w) => ({ id: uid('aud'), ts: new Date().toISOString(), action: w.code, detail: w.message }))] });
+      passwordRef.current = password ?? '';
+      if (password) clearAutosave(AUTOSAVE_KEY);
       if (loadedCfg) setConfig(loadedCfg);
       setSelection({ siteKey: null, cellKey: null, violationId: null, problemAreaId: null });
       setPendingEncryptedBytes(null);
@@ -359,7 +375,7 @@ export default function App() {
   const handleOpenProjectFile = useCallback(async (ev: React.ChangeEvent<HTMLInputElement>) => {
     const file = ev.target.files?.[0];
     ev.target.value = '';
-    if (!file) return;
+    if (!file || !okToReplace()) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (isEncryptedProjectBytes(bytes)) {
       setPendingEncryptedBytes({ bytes, fileName: file.name });
@@ -367,39 +383,7 @@ export default function App() {
       return;
     }
     await finishOpenProject(bytes, file.name);
-  }, [finishOpenProject]);
-
-  const handleRunDummyWorker = useCallback(() => {
-    const id = uid('job');
-    setTrayOpen(true);
-    const job: JobRecord = {
-      id,
-      title: '10s Worker Check',
-      status: 'running',
-      done: 0,
-      total: 10000,
-      unit: 'ms',
-      startedAt: new Date().toISOString(),
-      note: 'Starting inline worker...',
-    };
-    setJobs((prev) => [job, ...prev]);
-
-    const handle = runCancellableInlineJob(10000, (done, total, note) => {
-      setJobs((prev) => prev.map((j) => j.id === id ? { ...j, done, total, note } : j));
-    });
-    workerCancelsRef.current.set(id, handle.cancel);
-
-    handle.promise.then(() => {
-      workerCancelsRef.current.delete(id);
-      setJobs((prev) => prev.map((j) => j.id === id ? { ...j, status: 'completed', done: j.total ?? 10000, finishedAt: new Date().toISOString(), note: 'Completed' } : j));
-      appendLog('WORKER_DONE', '10s inline worker check completed without blocking UI.');
-    }).catch((err: Error) => {
-      workerCancelsRef.current.delete(id);
-      const isCancel = /cancel/i.test(err.message);
-      setJobs((prev) => prev.map((j) => j.id === id ? { ...j, status: isCancel ? 'cancelled' : 'error', finishedAt: new Date().toISOString(), note: err.message } : j));
-      appendLog(isCancel ? 'WORKER_CANCELLED' : 'WORKER_ERROR', err.message);
-    });
-  }, [appendLog]);
+  }, [finishOpenProject, okToReplace]);
 
   const handleCancelJob = useCallback((id: string) => {
     const cancelFn = workerCancelsRef.current.get(id);
@@ -411,6 +395,23 @@ export default function App() {
     setSelection((prev) => ({ ...prev, cellKey, siteKey: cell?.siteKey ?? prev.siteKey, violationId: null, problemAreaId: null }));
   }, [project.cells]);
 
+  /** Enter in the search box: open the exact match, otherwise list all matches. */
+  const handleSearch = useCallback(() => {
+    const q = filters.search.trim().toUpperCase();
+    if (!q) return;
+    const cell = project.cells.find((c) => c.cellName.toUpperCase() === q);
+    const site = cell ? undefined : project.sites.find((s) => s.siteCode.toUpperCase() === q || s.nodes.some((n) => n.mrbtsId === q || n.wbtsId === q));
+    if (cell) handleSelectCell(cell.cellKey);
+    if (site) setSelection({ siteKey: site.siteKey, cellKey: null, violationId: null, problemAreaId: null });
+    setActiveView(cell || site ? 'site360' : 'inventory');
+  }, [filters.search, project.cells, project.sites, handleSelectCell]);
+
+  const handlePeriod = useCallback((periodDays: number) => {
+    const next = { ...configRef.current, analysis: { ...configRef.current.analysis, periodDays } };
+    setConfig(next);
+    if (projectRef.current.kpiRawPoints.length) void analyse(projectRef.current, next);
+  }, [analyse]);
+
   const handleSelectSite = useCallback((siteKey: string) => {
     setSelection({ siteKey, cellKey: null, violationId: null, problemAreaId: null });
   }, []);
@@ -421,6 +422,9 @@ export default function App() {
 
   const handleSelectArea = useCallback((problemAreaId: string) => {
     setSelection({ siteKey: null, cellKey: null, violationId: null, problemAreaId });
+    // Colour the map by the KPI that defines the area
+    const kpi = projectRef.current.problemAreas.find((a) => a.id === problemAreaId)?.dominantKpiId;
+    if (kpi) setFilters((f) => ({ ...f, kpiId: kpi }));
   }, []);
 
   return (
@@ -458,6 +462,11 @@ export default function App() {
         onFiltersChange={setFilters}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onRename={(name) => setProject((prev) => ({ ...prev, name, isDirty: true }))}
+        periodDays={config.analysis.periodDays}
+        onPeriodChange={handlePeriod}
+        onRecalculate={handleRecalculate}
+        onSearchSubmit={handleSearch}
         onSaveProject={handleSaveProject}
         onOpenProject={() => openFileRef.current?.click()}
         onNavigate={setActiveView}
@@ -474,7 +483,7 @@ export default function App() {
             <button
               onClick={() => {
                 setProject(recoveryOffer.state);
-                setConfig(recoveryOffer.config);
+                setConfig(mergeConfig(recoveryOffer.config));
                 setRecoveryOffer(null);
                 showToast('Recovered autosaved project from IndexedDB cache.');
               }}
@@ -498,22 +507,23 @@ export default function App() {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <Sidebar activeView={activeView} onNavigate={setActiveView} project={project} />
 
-        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto relative">
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto relative" inert={Boolean(busy)}>
           {activeView === 'home' && (
             <HomeView
               project={project}
               onNavigate={setActiveView}
               onLoadDemo={handleLoadDemo}
               onSelectArea={(id) => { handleSelectArea(id); setActiveView('areas'); }}
-              onRunDummyWorker={handleRunDummyWorker}
             />
           )}
           {activeView === 'import' && (
             <ImportWizardView
               project={project}
               config={config}
+              run={run}
+              onCommit={handleCommitImport}
               onUpdateProject={setProject}
-              onLog={appendLog}
+              onNavigate={setActiveView}
             />
           )}
           {activeView === 'inventory' && (
@@ -535,12 +545,14 @@ export default function App() {
               project={project}
               config={config}
               selectedKpiId={filters.kpiId}
+              filters={filters}
               onSelectKpiId={(id) => setFilters((f) => ({ ...f, kpiId: id }))}
               onSelectCell={handleSelectCell}
             />
           )}
           {activeView === 'areas' && (
             <ProblemAreasView
+              config={config}
               project={project}
               onSelectArea={handleSelectArea}
               onNavigate={setActiveView}
@@ -549,14 +561,18 @@ export default function App() {
           {activeView === 'rules' && (
             <RuleAuditView
               project={project}
-              onRunRules={handleRunRulesAndKpis}
+              config={config}
+              onUpdateConfig={handleUpdateConfig}
+              onRunRules={handleRecalculate}
               onSelectViolation={handleSelectViolation}
               onAddException={handleAddException}
+              onRemoveException={handleRemoveException}
             />
           )}
           {activeView === 'map' && (
             <MapView
               project={project}
+              config={config}
               filters={filters}
               selection={selection}
               onSelectSite={handleSelectSite}
@@ -564,6 +580,7 @@ export default function App() {
               onSelectArea={handleSelectArea}
               onOpenSite360={(sk) => { handleSelectSite(sk); setActiveView('site360'); }}
               onLoadGeoJson={handleLoadGeoJson}
+              onError={(m) => showToast(m, 'error')}
             />
           )}
           {activeView === 'site360' && (
@@ -571,6 +588,7 @@ export default function App() {
               project={project}
               selection={selection}
               kpiId={filters.kpiId}
+              onApplySwap={handleApplySwap}
               onSelectSite={handleSelectSite}
               onSelectCell={handleSelectCell}
               onOpenSitesMap={(sk) => { handleSelectSite(sk); setActiveView('map'); }}
@@ -581,7 +599,10 @@ export default function App() {
               project={project}
               config={config}
               selectedKpiId={filters.kpiId}
+              selectedArea={project.problemAreas.find((a) => a.id === selection.problemAreaId) ?? null}
+              run={run}
               onLog={appendLog}
+              onSaved={(password) => { passwordRef.current = password; if (password) clearAutosave(AUTOSAVE_KEY); setProject((prev) => ({ ...prev, isDirty: false })); }}
             />
           )}
           {activeView === 'settings' && (
@@ -599,6 +620,16 @@ export default function App() {
         />
       </div>
 
+      {busy && (
+        <div role="status" data-testid="busy" className="fixed inset-0 z-40 bg-black/20 flex items-center justify-center">
+          <div className="w-96 p-5 rounded-xl bg-white dark:bg-[#1d1d1f] border border-black/[0.1] dark:border-white/[0.14] shadow-xl space-y-3 text-[12.5px]">
+            <div className="flex justify-between gap-3"><span className="font-semibold">{busy.title}</span><span className="tabular-nums text-[#6e6e73]">{busy.total ? Math.min(100, Math.round((busy.done / busy.total) * 100)) : 0}%</span></div>
+            <div className="h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.12] overflow-hidden"><div className="h-full bg-[var(--rnis-accent)]" style={{ width: `${busy.total ? Math.min(100, (busy.done / busy.total) * 100) : 10}%` }} /></div>
+            <div className="flex justify-between gap-3"><span className="truncate text-[#6e6e73] dark:text-[#a1a1a6]">{busy.note}</span><button onClick={() => handleCancelJob(busy.id)} className="shrink-0 font-medium text-[#d70015] dark:text-[#ff453a] cursor-pointer">Cancel</button></div>
+          </div>
+        </div>
+      )}
+
       <JobTray
         jobs={jobs}
         auditLog={project.auditLog}
@@ -611,14 +642,14 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-11 right-5 z-50 px-4 py-2.5 rounded-full shadow-lg border text-[12px] font-medium flex items-center gap-2 max-w-md apple-glass ${
+          className={`fixed bottom-11 right-5 z-50 px-4 py-2.5 rounded-2xl shadow-lg border text-[12px] font-medium flex items-center gap-2 max-w-md apple-glass ${
             toast.kind === 'error'
               ? 'border-[#d70015]/30 text-[#d70015] dark:text-[#ff453a]'
               : 'border-black/[0.1] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7]'
           }`}
         >
           {toast.kind === 'error' && <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
-          <span className="truncate">{toast.text}</span>
+          <span>{toast.text}</span>
           <button onClick={() => setToast(null)} aria-label="Dismiss notification" className="text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>

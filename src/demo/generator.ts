@@ -1,14 +1,10 @@
 import { DEFAULT_CONFIG, type RnisConfig } from '../config/defaults';
 import { computeEci, computeNciString, computeUtranCellId } from '../model/identifiers';
 import { earfcnToFreqMHz, gscnToFreqMHz, nrArfcnToFreqMHz, zczcToNcs } from '../model/bands';
-import { geodesicDestination } from '../geo/geodesy';
-import type { Cell, CorrelationRecord, DumpMetadata, KpiSeriesPoint, ManagedObject, NetworkNode, ProjectState, Relation, Sector, Site } from '../model/types';
+import { angleDiffDeg, bearingDegrees, geodesicDestination, haversineMeters } from '../geo/geodesy';
+import type { Cell, DumpMetadata, KpiSeriesPoint, ManagedObject, NetworkNode, ProjectState, Relation, Sector, Site } from '../model/types';
 import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../core/project';
-import { analyzeKpis } from '../kpi/kpiEngine';
-import { classifyProblemAreas } from '../kpi/spatialCluster';
-import { computeRuleKpiLinks, evaluateRules } from '../rules/engine';
-import { correlateCells } from '../correlate/correlator';
-import { buildParamResolver } from '../dump/nokiaRaml';
+import { recorrelate, runAnalysis } from '../core/pipeline';
 
 /**
  * Deterministic seeded demo network generator (Section 23).
@@ -18,7 +14,8 @@ import { buildParamResolver } from '../dump/nokiaRaml';
  * - Injected faults: PCI collision, confusion, mod 3, RSI wrap-around at 837, Ncs too small,
  *   A1 below A2, TDD mismatch, invalid GSCN, EN-DC anchor missing, NR PCI confusion at anchor,
  *   TAC island, swapped lat/lon, blank azimuth, wrong correlation buckets,
- *   degraded single cell, sector, site, 6-site area, layer-wide issue, AND healthy dense area with 3 scattered bad sites (false-area test!).
+ *   one degraded cell, one degraded site and one 6-site area.
+ * Everything shown is calculated by the same pipeline that handles imported files. No result is written by hand.
  */
 
 function createRng(seed = 20260401): () => number {
@@ -83,7 +80,8 @@ export function generateDemoProject(
     siteNodes.push({ nodeKey: `NODE:WBTS_${wbtsId}`, wbtsId, techs: ['3G'] });
     nodes.push({ nodeKey: `NODE:WBTS_${wbtsId}`, siteKey, vendor: 'nokia', wbtsId, rncId: '301', swRelease: 'SRAN23', techs: ['3G'], source: 'both' });
 
-    const isSwappedLatLon = kind === 'faulty' && i === 4;
+    // Kept away from the degraded area, so one fault does not hide another
+    const isSwappedLatLon = kind === 'faulty' && i === siteCount - 1;
     const siteLat = isSwappedLatLon ? pos.lon : pos.lat;
     const siteLon = isSwappedLatLon ? pos.lat : pos.lon;
 
@@ -137,11 +135,9 @@ export function generateDemoProject(
         const lcr = String(lb.lcrBase + sIdx);
         const cellName = `${siteCode}_${lb.code}_${secId}`;
         const cellKey = `4G:${mrbts4g}:${lcr}`;
-        // Clean PCI assignment ensures distinct mod-3 per sector AND high reuse separation
-        const pciBase = ((i * 3 + sIdx) * 1 + Math.floor(i / 3) * 3) % 504;
-        // Guarantee co-sited sectors have distinct mod 3 (0,1,2)
-        const pciClean = (Math.floor(pciBase / 3) * 3 + sIdx) % 504;
-        const rsiClean = (i * 15 + sIdx * 5) % 800; // safe non-overlapping 4-root slots
+        // One PCI and one 4-root PRACH block per sector, and sector number = PCI mod 3
+        const pciClean = (i * 3 + sIdx) % 504;
+        const rsiClean = ((i * 3 + sIdx) * 4) % 836;
         const bInfo = earfcnToFreqMHz(lb.earfcn, config.bands.lte)!;
 
         const cell: Cell = {
@@ -199,7 +195,7 @@ export function generateDemoProject(
             hysA3Db: 1,
             a3TttMs: 320,
             plannedRadiusKm: 1.8,
-            anrActive: kind === 'clean', // Clean network skips geometric missing-nbr warning via ANR
+            anrActive: false,
           },
           provenance: {
             csdb: { file: 'demo_csdb_4g.csv', sheet: 'CSV', row: cells.length + 2, importVersion: 1 },
@@ -208,51 +204,13 @@ export function generateDemoProject(
         };
         cells.push(cell);
 
-        mos.push({
-          class: 'LNCEL',
-          fullClass: 'NOKLTE:LNCEL',
-          version: 'FL24R1',
-          dn: `PLMN-PLMN/MRBTS-${mrbts4g}/LNBTS-${mrbts4g}/LNCEL-${lcr}`,
-          parentDn: `PLMN-PLMN/MRBTS-${mrbts4g}/LNBTS-${mrbts4g}`,
-          params: {
-            cellName,
-            lcrId: lcr,
-            phyCellId: String(pciClean),
-            tac: '1001',
-            pMax: '430',
-            threshold1: '25',
-            threshold2InterFreq: '22',
-            a3Offset: '4',
-            hysA3Offset: '2',
-            administrativeState: 'unlocked',
-          },
-          lists: {},
-          dumpId: 'demo_4g',
-        });
-        mos.push({
-          class: 'LNCEL_FDD',
-          fullClass: 'NOKLTE:LNCEL_FDD',
-          version: 'FL24R1',
-          dn: `PLMN-PLMN/MRBTS-${mrbts4g}/LNBTS-${mrbts4g}/LNCEL-${lcr}/LNCEL_FDD-0`,
-          parentDn: `PLMN-PLMN/MRBTS-${mrbts4g}/LNBTS-${mrbts4g}/LNCEL-${lcr}`,
-          params: {
-            earfcnDL: String(lb.earfcn),
-            dlChBw: String(lb.bw * 10),
-            rootSeqIndex: String(rsiClean),
-            prachCS: '8',
-            prachConfIndex: '3',
-            prachFreqOff: '2',
-          },
-          lists: {},
-          dumpId: 'demo_4g',
-        });
       }
 
       // --- 5G NR Cell (n78) ---
       const nrLcr = String(101 + sIdx);
       const nrName = `${siteCode}_N78_${secId}`;
       const nrKey = `5G:${mrbts5g}:${nrLcr}`;
-      const nrPciClean = (Math.floor(((i * 3 + sIdx) * 7) / 3) * 3 + sIdx) % 1008;
+      const nrPciClean = (i * 3 + sIdx + 504) % 1008;
       const gscnVal = 7880;
       const gInfo = gscnToFreqMHz(gscnVal)!;
       const nrCell: Cell = {
@@ -301,10 +259,13 @@ export function generateDemoProject(
           duplex: 'TDD',
           bwMHz: 100,
           tac: '5001',
-          rsi: (i * 8 + sIdx * 2) % 130,
-          prachSeqLength: 139,
-          zczc: 5,
-          ncs: zczcToNcs(5, 139),
+          rsi: ((i * 3 + sIdx) * 4) % 836,
+          prachSeqLength: 839,
+          zczc: 8,
+          ncs: zczcToNcs(8, 839),
+          prachConfigIndex: 16,
+          msg1FreqStart: 0,
+          plannedRadiusKm: 1.5,
           ssbPeriodMs: 20,
           ssbCount: 8,
           tddPattern: 'DDDSUUDDDD',
@@ -330,28 +291,6 @@ export function generateDemoProject(
         tgtExternalId: nrKey,
         type: 'ENDC',
         source: 'demo',
-      });
-
-      mos.push({
-        class: 'NRCELL',
-        fullClass: 'com.nokia.srbts.nrbts:NRCELL',
-        version: 'NR24R1',
-        dn: `PLMN-PLMN/MRBTS-${mrbts5g}/NRBTS-${mrbts5g}/NRCELL-${nrLcr}`,
-        parentDn: `PLMN-PLMN/MRBTS-${mrbts5g}/NRBTS-${mrbts5g}`,
-        params: {
-          cellName: nrName,
-          lcrId: nrLcr,
-          physCellId: String(nrPciClean),
-          nrarfcn: '636666',
-          gscn: String(gscnVal),
-          chBw: '100',
-          fiveGsTac: '5001',
-          ssBurstSetPeriod: '20',
-          tddPattern: 'DDDSUUDDDD',
-          deployment: 'NSA',
-        },
-        lists: {},
-        dumpId: 'demo_5g',
       });
 
       // --- 3G UMTS Cell (U2100) ---
@@ -393,7 +332,7 @@ export function generateDemoProject(
           cid: cid3g,
           rncId: '301',
           utranCellId: String(computeUtranCellId('301', cid3g)),
-          psc: (i * 8 + sIdx) % 512,
+          psc: (i * 3 + sIdx) % 512,
           uarfcnDl: 10612,
           lac: '2001',
           rac: '10',
@@ -406,174 +345,116 @@ export function generateDemoProject(
           dump: { file: 'demo_nokia_3g.xml', path: `PLMN-PLMN/RNC-301/WBTS-${wbtsId}/WCEL-${cid3g}`, importVersion: 1 },
         },
       });
-      mos.push({
-        class: 'WCEL',
-        fullClass: 'NOKRNC:WCEL',
-        version: 'RNC24',
-        dn: `PLMN-PLMN/RNC-301/WBTS-${wbtsId}/WCEL-${cid3g}`,
-        parentDn: `PLMN-PLMN/RNC-301/WBTS-${wbtsId}`,
-        params: {
-          name: uName,
-          CId: cid3g,
-          PriScrCode: String((i * 8 + sIdx) % 512),
-          UARFCN: '10612',
-          LAC: '2001',
-          RAC: '10',
-          PtxPrimaryCPICH: '330',
-        },
-        lists: {},
-        dumpId: 'demo_3g',
-      });
     }
   }
 
-  // Create clean bidirectional neighbour relations for adjacent L18 cells
+  // Neighbour lists: all facing cells on the same carrier within reach, in both directions, plus the co-sited sectors
+  const REACH_M = 2600;
+  const link = (a: Cell, b: Cell, type: Relation['type'], over: Partial<Relation> = {}) => relations.push({
+    id: `rel_${relations.length}`, srcCellKey: a.cellKey, tgtCellKey: b.cellKey, tgtExternalId: b.cellName, type, blocked: false, source: 'demo', ...over,
+  });
+  // The network was planned with the right coordinates. Only the database has the swapped ones.
+  const real = (c: Cell) => (c.lat! > 40 ? { lat: c.lon!, lon: c.lat! } : { lat: c.lat!, lon: c.lon! });
+  const gap = (a: Cell, b: Cell) => { const p = real(a), q = real(b); return haversineMeters(p.lat, p.lon, q.lat, q.lon); };
+  const looksAt = (a: Cell, b: Cell) => a.azimuthDeg !== null && angleDiffDeg(a.azimuthDeg, bearingDegrees(real(a).lat, real(a).lon, real(b).lat, real(b).lon)) <= a.beamwidthDeg / 2 + 30;
+  const groups = new Map<string, Cell[]>();
+  for (const c of cells) if (c.tech !== '3G') groups.set(c.band, [...(groups.get(c.band) ?? []), c]);
+  for (const g of groups.values()) for (const a of g) for (const b of g) {
+    if (a === b) continue;
+    if (a.siteKey === b.siteKey || (gap(a, b) <= REACH_M && looksAt(a, b) && looksAt(b, a))) link(a, b, a.tech === '4G' ? 'LNREL' : 'NRREL');
+  }
+
   const l18Cells = cells.filter(c => c.tech === '4G' && c.band === 'B3');
   const nrList = cells.filter(c => c.tech === '5G');
-  for (let i = 0; i < l18Cells.length; i++) {
-    const a = l18Cells[i];
-    if (i % 3 === 0) {
-      const next = l18Cells[(i + 3) % l18Cells.length];
-      if (next.siteKey !== a.siteKey) {
-        relations.push({ id: `rel_ln_${i}_f`, srcCellKey: a.cellKey, tgtCellKey: next.cellKey, tgtExternalId: next.cellName, type: 'LNREL', blocked: false, externalPci: next.lte?.pci ?? null, hoAttempts: 240, hoSuccesses: 238, source: 'demo' });
-        relations.push({ id: `rel_ln_${i}_r`, srcCellKey: next.cellKey, tgtCellKey: a.cellKey, tgtExternalId: a.cellName, type: 'LNREL', blocked: false, externalPci: a.lte?.pci ?? null, hoAttempts: 230, hoSuccesses: 228, source: 'demo' });
-      }
+  const faulty = kind === 'faulty' && l18Cells.length >= 30;
+  const both = (a: Cell, b: Cell) => { for (const [x, y] of [[a, b], [b, a]]) if (!relations.some(q => q.srcCellKey === x.cellKey && q.tgtCellKey === y.cellKey)) link(x, y, 'LNREL'); };
+  /** The first existing inter-site relation of a cell, so a changed relation is always a realistic one. */
+  const firstRel = (from: Cell[]) => relations.find(q => q.type === 'LNREL' && from.some(c => c.cellKey === q.srcCellKey) && !from.some(c => c.siteKey === cells.find(x => x.cellKey === q.tgtCellKey)?.siteKey) && !touched.has(q.id));
+  const touched = new Set<string>();
+  const L = (site: number, sector: number) => l18Cells[site * 3 + sector];
+
+  if (faulty) {
+    const fault = (category: string, description: string, list: Cell[], expectedRule?: string) => injectedFaults.push({ category, description, cells: list.map(c => c.cellKey), expectedRule });
+    // 1 and 2. PCI 480 on two related cells, and on two neighbours of a third cell
+    L(0, 0).lte!.pci = 480; L(1, 0).lte!.pci = 480; both(L(0, 0), L(1, 0));
+    fault('PCI', 'PCI collision (480) between two related L18 cells', [L(0, 0), L(1, 0)], 'LTE-PCI-002');
+    L(2, 0).lte!.pci = 480; both(L(3, 0), L(0, 0)); both(L(3, 0), L(2, 0));
+    fault('PCI', 'PCI confusion (480): one cell has two neighbours with the same PCI', [L(3, 0)], 'LTE-PCI-003');
+    // 3. Co-sited mod 3
+    L(0, 1).lte!.pci = 483;
+    fault('PCI', 'Two sectors of one site share PCI mod 3', [L(0, 0), L(0, 1)], 'LTE-PCI-004');
+    // 4. Root sequences that overlap only through the wrap at 837
+    L(4, 0).lte!.rsi = 836; L(5, 0).lte!.rsi = 0; both(L(4, 0), L(5, 0));
+    fault('PRACH', 'PRACH root overlap through the wrap from 837 to 0', [L(4, 0), L(5, 0)], 'LTE-RSI-002');
+    // 5. Ncs
+    L(6, 0).lte!.zczc = 1; L(6, 0).lte!.plannedRadiusKm = 3.5;
+    fault('PRACH', 'Ncs 13 supports 0.8 km, planned radius is 3.5 km', [L(6, 0)], 'LTE-RSI-003');
+    // 6. A1 below A2
+    L(7, 0).lte!.a1ThresholdDbm = -122; L(7, 0).lte!.a2ThresholdDbm = -114;
+    fault('Mobility', 'A1 stop (-122 dBm) below A2 start (-114 dBm)', [L(7, 0)], 'LTE-MOB-003');
+    // 7. TAC
+    L(8, 0).lte!.tac = '9999';
+    fault('Mobility', 'Mixed TAC on one site', [L(8, 0)], 'LTE-TAC-001');
+    // 8. Relations
+    const cellOf = (k: string | null) => cells.find(c => c.cellKey === k)!;
+    const oneWay = firstRel([L(1, 1), L(1, 2)]);
+    if (oneWay) {
+      touched.add(oneWay.id);
+      const back = relations.findIndex(q => q.srcCellKey === oneWay.tgtCellKey && q.tgtCellKey === oneWay.srcCellKey);
+      if (back >= 0) relations.splice(back, 1);
+      fault('Neighbours', 'One-way neighbour relation', [cellOf(oneWay.srcCellKey), cellOf(oneWay.tgtCellKey)], 'LTE-NBR-002');
     }
+    const blocked = firstRel([L(2, 1), L(2, 2)]);
+    if (blocked) { touched.add(blocked.id); blocked.blocked = true; fault('Neighbours', 'Handover forbidden on a neighbour relation', [cellOf(blocked.srcCellKey), cellOf(blocked.tgtCellKey)], 'LTE-NBR-006'); }
+    // 9. NR
+    nrList[0].nr!.gscn = 9999; nrList[0].nr!.ssbArfcn = gscnToFreqMHz(9999)?.ssbArfcn ?? null; nrList[0].nr!.deployment = 'SA';
+    fault('NR', 'GSCN 9999 is not on the n78 raster', [nrList[0]], 'NR-FRQ-003');
+    const drop = relations.findIndex(q => q.type === 'ENDC' && q.tgtCellKey === nrList[3].cellKey);
+    if (drop >= 0) relations.splice(drop, 1);
+    fault('EN-DC', 'NSA NR cell without an LTE anchor relation', [nrList[3]], 'ENDC-001');
   }
 
-  // Ensure clean network has ZERO mod-3 clashes on close sites (simple re-assign check)
-  if (kind === 'clean') {
-    for (let i = 0; i < l18Cells.length; i++) {
-      const c = l18Cells[i];
-      if (c.lte) c.lte.pci = (i % 168) * 3 + (i % 3);
-      if (c.lte) c.lte.anrActive = true;
-    }
-    for (let i = 0; i < cells.length; i++) {
-      const c = cells[i];
-      if (c.tech === '4G' && c.lte) {
-        c.lte.anrActive = true;
-        c.lte.pci = (Math.floor(i / 3) * 3 + (i % 3)) % 504;
-      }
-      if (c.tech === '5G' && c.nr) {
-        c.nr.pci = (Math.floor(i / 3) * 3 + (i % 3)) % 1008;
-      }
-    }
-    // Remove facing-pair mod-3 / collision risk in clean network by staggering band/sector PCIs far apart
-    const bySite = new Map<string, Cell[]>();
-    for (const c of cells) {
-      const arr = bySite.get(c.siteKey) || [];
-      arr.push(c);
-      bySite.set(c.siteKey, arr);
-    }
-    let idxCounter = 0;
-    for (const [, list] of bySite.entries()) {
-      idxCounter++;
-      const lteOnSite = list.filter(c => c.tech === '4G');
-      lteOnSite.forEach(c => {
-        if (!c.lte) return;
-        const secNum = parseInt(c.localCellId.slice(-1), 10) % 3;
-        c.lte.pci = ((idxCounter * 12) + secNum) % 504;
-        c.lte.rsi = (idxCounter * 16 + secNum * 5) % 830;
-        if (c.lte.rsi > 820) c.lte.rsi = (idxCounter * 4) % 400;
-      });
-    }
-    // Remove NR relations that could trigger confusion & remove LTE relations that could exceed far limit
-    for (let i = relations.length - 1; i >= 0; i--) {
-      if (relations[i].type === 'LNREL') relations.splice(i, 1);
-    }
+  // Neighbour copies of PCI and TAC, taken from the live values
+  const cellByKey = new Map(cells.map(c => [c.cellKey, c]));
+  for (const q of relations) {
+    const tgt = q.tgtCellKey ? cellByKey.get(q.tgtCellKey) : undefined;
+    q.externalPci = tgt?.lte?.pci ?? tgt?.nr?.pci ?? null;
+  }
+  if (faulty) {
+    const stale = firstRel([L(5, 1), L(5, 2)]);
+    if (stale) { stale.externalPci = 499; injectedFaults.push({ category: 'Neighbours', description: 'Outdated PCI stored in a neighbour relation', cells: [stale.srcCellKey, stale.tgtCellKey!], expectedRule: 'LTE-NBR-005' }); }
   }
 
-  // Inject faults ONLY in faulty demo
-  const correlations: CorrelationRecord[] = [];
-  if (kind === 'faulty' && l18Cells.length >= 30 && nrList.length >= 12) {
-    // 1. PCI collision (2 sites share same PCI on L18)
-    l18Cells[0].lte!.pci = 123;
-    l18Cells[3].lte!.pci = 123;
-    injectedFaults.push({ category: 'PCI', description: 'PCI collision (123) between two adjacent L18 cells', cells: [l18Cells[0].cellKey, l18Cells[3].cellKey], expectedRule: 'LTE-PCI-002' });
-
-    // 2. PCI confusion (3rd cell also shares 123 and configured as neighbour)
-    l18Cells[6].lte!.pci = 123;
-    relations.push({ id: 'rel_conf_1', srcCellKey: l18Cells[9].cellKey, tgtCellKey: l18Cells[0].cellKey, tgtExternalId: l18Cells[0].cellName, type: 'LNREL', externalPci: 123, source: 'demo' });
-    relations.push({ id: 'rel_conf_2', srcCellKey: l18Cells[9].cellKey, tgtCellKey: l18Cells[6].cellKey, tgtExternalId: l18Cells[6].cellName, type: 'LNREL', externalPci: 123, source: 'demo' });
-    injectedFaults.push({ category: 'PCI', description: 'PCI confusion (123) seen by neighbour cell', cells: [l18Cells[9].cellKey], expectedRule: 'LTE-PCI-003' });
-
-    // 3. PCI mod 3 clash co-sited
-    l18Cells[1].lte!.pci = l18Cells[0].lte!.pci! + 3;
-    injectedFaults.push({ category: 'PCI', description: 'Co-sited PCI mod 3 clash', cells: [l18Cells[0].cellKey, l18Cells[1].cellKey], expectedRule: 'LTE-PCI-004' });
-
-    // 4. RSI wrap-around overlap at 837
-    l18Cells[12].lte!.rsi = 834;
-    l18Cells[12].lte!.zczc = 12; // 10 roots -> 834..837,0..5
-    l18Cells[15].lte!.rsi = 2;
-    l18Cells[15].lte!.zczc = 12;
-    injectedFaults.push({ category: 'PRACH', description: 'PRACH RSI wrap-around overlap (834 + 10 roots mod 838 overlaps RSI 2)', cells: [l18Cells[12].cellKey, l18Cells[15].cellKey], expectedRule: 'LTE-RSI-002' });
-
-    // 5. Ncs too small for planned radius
-    l18Cells[18].lte!.zczc = 1; // max radius 0.79 km
-    l18Cells[18].lte!.plannedRadiusKm = 3.5;
-    injectedFaults.push({ category: 'PRACH', description: 'Ncs=13 supports 0.79 km < 3.5 km planned radius', cells: [l18Cells[18].cellKey], expectedRule: 'LTE-RSI-003' });
-
-    // 6. A1 stop below A2 start
-    l18Cells[21].lte!.a1ThresholdDbm = -122;
-    l18Cells[21].lte!.a2ThresholdDbm = -114;
-    injectedFaults.push({ category: 'Mobility', description: 'A1 stop (-122 dBm) below A2 start (-114 dBm)', cells: [l18Cells[21].cellKey], expectedRule: 'LTE-MOB-003' });
-
-    // 7. TAC mix on one site
-    l18Cells[24].lte!.tac = '9999';
-    injectedFaults.push({ category: 'Mobility', description: 'Mixed TAC on one site (TAC island 9999)', cells: [l18Cells[24].cellKey], expectedRule: 'LTE-TAC-001' });
-
-    // 8. One-way, far, stale external PCI & blocked relations
-    if (l18Cells.length >= 40) {
-      relations.push({ id: 'rel_oneway', srcCellKey: l18Cells[2].cellKey, tgtCellKey: l18Cells[14].cellKey, tgtExternalId: l18Cells[14].cellName, type: 'LNREL', blocked: false, externalPci: l18Cells[14].lte!.pci!, source: 'demo' });
-      relations.push({ id: 'rel_stale', srcCellKey: l18Cells[5].cellKey, tgtCellKey: l18Cells[8].cellKey, tgtExternalId: l18Cells[8].cellName, type: 'LNREL', blocked: false, externalPci: 499, source: 'demo' });
-      relations.push({ id: 'rel_blocked', srcCellKey: l18Cells[10].cellKey, tgtCellKey: l18Cells[13].cellKey, tgtExternalId: l18Cells[13].cellName, type: 'LNREL', blocked: true, source: 'demo' });
-    }
-
-    // 9. NR invalid GSCN & EN-DC missing anchor
-    nrList[0].nr!.gscn = 9999; // invalid for n78
-    injectedFaults.push({ category: 'NR', description: 'Invalid GSCN 9999 on n78 cell', cells: [nrList[0].cellKey], expectedRule: 'NR-FRQ-003' });
-    const idxEndcRemove = relations.findIndex(r => r.type === 'ENDC' && r.tgtCellKey === nrList[3].cellKey);
-    if (idxEndcRemove >= 0) relations.splice(idxEndcRemove, 1);
-    injectedFaults.push({ category: 'EN-DC', description: 'NSA NR cell missing LTE anchor relation', cells: [nrList[3].cellKey], expectedRule: 'ENDC-001' });
-
-    // 10. Correlation buckets demo
-    const sampleDiscrep = l18Cells[4];
-    correlations.push({
-      id: 'cor_demo_1', cellKey: sampleDiscrep.cellKey, csdbCellName: sampleDiscrep.cellName, dumpCellName: sampleDiscrep.cellName,
-      siteCode: sampleDiscrep.siteCode, mrbtsId: sampleDiscrep.mrbtsId, tech: '4G', bucket: 'matched_discrepancy', matchMethod: 'MRBTS + Tech + LocalCellId', confidence: 1.0,
-      diffs: [{ field: 'PCI', csdbValue: sampleDiscrep.lte!.pci! + 1, dumpValue: sampleDiscrep.lte!.pci!, severity: 'error' }, { field: 'Electrical Tilt (deg)', csdbValue: 4, dumpValue: 6, tolerance: 0.5, severity: 'warn' }],
-    });
-    correlations.push({
-      id: 'cor_demo_2', csdbCellName: 'DXB099_L18_S1', siteCode: 'DXB099', mrbtsId: '100099', tech: '4G', bucket: 'csdb_only', diffs: [], note: 'Planned site not yet on air in dump.',
-    });
-    correlations.push({
-      id: 'cor_demo_3', dumpCellName: 'DXB001_L21_S1_LIVE', siteCode: 'DXB001', mrbtsId: '100001', tech: '4G', bucket: 'dump_only', diffs: [], note: 'Live cell missing from CSDB.',
-    });
-    correlations.push({
-      id: 'cor_demo_4', cellKey: l18Cells[7].cellKey, csdbCellName: l18Cells[7].cellName, dumpCellName: 'CONFLICT_CAND_A vs CONFLICT_CAND_B', siteCode: l18Cells[7].siteCode, mrbtsId: l18Cells[7].mrbtsId, tech: '4G', bucket: 'key_conflict', confidence: 0.5, diffs: [], note: 'MRBTS+LCR matched cell A while CellName matched cell B.',
-    });
-    // Remaining cells matched consistent
-    for (const c of cells.slice(0, 60)) {
-      if (c.cellKey === sampleDiscrep.cellKey || c.cellKey === l18Cells[7].cellKey) continue;
-      correlations.push({
-        id: `cor_ok_${c.cellKey}`, cellKey: c.cellKey, csdbCellName: c.cellName, dumpCellName: c.cellName,
-        siteCode: c.siteCode, mrbtsId: c.mrbtsId || c.wbtsId, tech: c.tech, bucket: 'matched_consistent', matchMethod: 'MRBTS + Tech + LocalCellId', confidence: 1.0, diffs: [],
-      });
-    }
-  } else {
-    // Clean correlations
-    for (const c of cells.slice(0, 60)) {
-      correlations.push({
-        id: `cor_clean_${c.cellKey}`, cellKey: c.cellKey, csdbCellName: c.cellName, dumpCellName: c.cellName,
-        siteCode: c.siteCode, mrbtsId: c.mrbtsId || c.wbtsId, tech: c.tech, bucket: 'matched_consistent', matchMethod: 'MRBTS + Tech + LocalCellId', confidence: 1.0, diffs: [],
-      });
-    }
+  // Synthetic dump, written from the live values with the parameter names of the default dictionary
+  const mo = (cls: string, fullClass: string, version: string, dn: string, dumpId: string, params: Record<string, string | number | null | undefined>) => mos.push({
+    class: cls, fullClass, version, dn, parentDn: dn.slice(0, dn.lastIndexOf('/')), lists: {}, dumpId,
+    params: Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => [k, String(v)])),
+  });
+  for (const c of cells) {
+    const dn = c.provenance.dump!.path!;
+    if (c.lte) {
+      mo('LNCEL', 'NOKLTE:LNCEL', 'FL24R1', dn, 'demo_4g', { cellName: c.cellName, lcrId: c.localCellId, phyCellId: c.lte.pci, tac: c.lte.tac, pMax: c.lte.pMaxDbm! * 10, administrativeState: 'unlocked' });
+      mo('LNCEL_FDD', 'NOKLTE:LNCEL_FDD', 'FL24R1', `${dn}/LNCEL_FDD-0`, 'demo_4g', { earfcnDL: c.lte.earfcnDl, dlChBw: c.lte.dlBwMHz! * 10, rootSeqIndex: c.lte.rsi, prachCS: c.lte.zczc, prachConfIndex: c.lte.prachConfigIndex, prachFreqOff: c.lte.prachFreqOffset });
+    } else if (c.nr) mo('NRCELL', 'com.nokia.srbts.nrbts:NRCELL', 'NR24R1', dn, 'demo_5g', { cellName: c.cellName, lcrId: c.localCellId, physCellId: c.nr.pci, nrarfcn: c.nr.arfcnDl, gscn: c.nr.gscn, chBw: c.nr.bwMHz, fiveGsTac: c.nr.tac });
+    else if (c.umts) mo('WCEL', 'NOKRNC:WCEL', 'RNC24', dn, 'demo_3g', { name: c.cellName, CId: c.umts.cid, PriScrCode: c.umts.psc, UARFCN: c.umts.uarfcnDl, LAC: c.umts.lac, RAC: c.umts.rac });
+  }
+  for (const c of cells) c.source = 'csdb';
+  if (faulty) {
+    // CSDB errors that the correlation must find
+    const wrong = L(1, 1), planned = L(6, 2), missing = L(3, 2);
+    wrong.lte!.pci = (wrong.lte!.pci! + 1) % 504;
+    injectedFaults.push({ category: 'Correlation', description: 'CSDB PCI differs from the live PCI', cells: [wrong.cellKey] });
+    const lcrPlanned = '29';
+    cells.push({ ...planned, cellKey: `4G:${planned.mrbtsId}:${lcrPlanned}`, localCellId: lcrPlanned, cellName: `${planned.siteCode}_L18_PLANNED`, azimuthDeg: 300, lte: { ...planned.lte!, pci: 500, rsi: 820, eci: String(computeEci(planned.mrbtsId!, lcrPlanned)) }, provenance: { csdb: planned.provenance.csdb } });
+    injectedFaults.push({ category: 'Correlation', description: 'Planned cell in the CSDB that is not on air', cells: [`4G:${planned.mrbtsId}:${lcrPlanned}`] });
+    cells.splice(cells.indexOf(missing), 1);
+    injectedFaults.push({ category: 'Correlation', description: 'Live cell missing from the CSDB', cells: [missing.cellKey] });
   }
 
   // Generate 7 days of KPI time-series per cell
   const days = 7;
   // Pick a compact 6-site area in top-left quadrant (faulty demo) for Area classification
-  const areaSites = new Set(sites.filter((_, i) => i >= 0 && i < 6 && kind === 'faulty').map(s => s.siteKey));
+  const areaSites = new Set(sites.filter((_, i) => kind === 'faulty' && Math.floor(i / cols) < 2 && i % cols < 3).map(s => s.siteKey));
   // Single degraded cell
   const singleDegCell = kind === 'faulty' ? l18Cells[18]?.cellKey : '';
   // Single degraded site (3 sectors on site 20)
@@ -583,10 +464,11 @@ export function generateDemoProject(
     const ts = `2026-12-${String(24 + d).padStart(2, '0')}T14:00:00Z`;
     for (const c of cells) {
       if (c.tech === '4G') {
-        const isArea = areaSites.has(c.siteKey) && c.band === 'B3';
+        // The area degrades from the third day, so onset detection has something to find
+        const isArea = d >= 2 && areaSites.has(c.siteKey) && c.band === 'B3';
         const isSingle = c.cellKey === singleDegCell;
         const isSite = c.siteKey === singleDegSite && c.band === 'B3';
-        const isPciFault = kind === 'faulty' && (c.lte?.pci === 123 || c.lte?.rsi === 834);
+        const isPciFault = kind === 'faulty' && (c.lte?.pci === 480 || c.lte?.rsi === 836);
 
         const att = 1800 + Math.round(rng() * 1400);
         const rrcRate = isSingle ? 93.2 + rng() * 1.2 : isPciFault ? 96.8 + rng() * 1.0 : 99.65 + rng() * 0.25;
@@ -614,13 +496,6 @@ export function generateDemoProject(
       }
     }
   }
-
-  // Run analytics
-  const { summaries: kpiSummaries, worstCells } = analyzeKpis(cells, kpiRawPoints, config.kpiCatalog, config.ruleParams);
-  const problemAreas = classifyProblemAreas(sites, cells, kpiSummaries, config.kpiCatalog, config.ruleParams);
-  const { violations, summaries: ruleSummaries } = evaluateRules(sites, cells, relations, config, []);
-  const ruleKpiLinks = computeRuleKpiLinks(violations, kpiSummaries, config.kpiCatalog, 2);
-  const paramResolver = buildParamResolver(mos, config.paramDictionaryNokia);
 
   const dumps: DumpMetadata[] = [
     {
@@ -653,10 +528,7 @@ export function generateDemoProject(
     },
   ];
 
-  // Ensure correlator export is referenced cleanly
-  void correlateCells;
-
-  return {
+  const base: ProjectState = {
     schemaVersion: RNIS_SCHEMA_VERSION,
     appVersion: RNIS_APP_VERSION,
     name: kind === 'clean' ? 'Demo Network (Clean Baseline)' : 'Demo Network (Faulty Audit)',
@@ -672,17 +544,17 @@ export function generateDemoProject(
     relations,
     mos,
     dumps,
-    correlations,
-    kpiSummaries,
+    correlations: [],
+    kpiSummaries: [],
     kpiRawPoints,
     unmatchedKpiRows: kind === 'faulty' ? [{ file: 'demo_kpi_4g.csv', row: 142, cellKey: 'DXB999_L18_S1', reason: 'No matching cell in CSDB/dump' }] : [],
-    worstCells,
-    problemAreas,
-    violations,
-    ruleSummaries,
-    ruleKpiLinks,
+    worstCells: [],
+    problemAreas: [],
+    violations: [],
+    ruleSummaries: [],
+    ruleKpiLinks: [],
     ruleExceptions: [],
-    paramResolver,
+    paramResolver: [],
     sources: [
       { id: 'src_csdb', type: 'csdb', fileName: `demo_csdb_${kind}.csv`, tech: 'Mixed', rowsOrObjects: cells.length, importedAt: new Date().toISOString(), version: 1, warnings: [], quality: { source: 'CSDB', completeness: kind === 'clean' ? 100 : 97, validity: kind === 'clean' ? 100 : 94, uniqueness: 100, consistency: kind === 'clean' ? 100 : 95, overall: kind === 'clean' ? 100 : 97, reasons: kind === 'clean' ? ['All mandatory fields valid.'] : ['1 site has swapped lat/lon.', '1 cell has blank azimuth.'] } },
       { id: 'src_dump', type: 'dump', fileName: 'demo_nokia_raml_3g_4g_5g.xml', tech: 'Mixed', rowsOrObjects: mos.length, importedAt: new Date().toISOString(), version: 1, warnings: [], quality: { source: 'Nokia RAML Dump', completeness: 99, validity: 100, uniqueness: 100, consistency: 98, overall: 99, reasons: ['All key classes loaded cleanly.'] } },
@@ -696,6 +568,7 @@ export function generateDemoProject(
     demoMeta: { kind, injectedFaults },
     geojsonOverlay: null,
   };
+  return { ...runAnalysis(recorrelate(base, config), config), isDirty: false };
 }
 
 /** Generate synthetic CSDB CSV text in any of the 5 dev header styles (+ 2 held-out styles for testing) */

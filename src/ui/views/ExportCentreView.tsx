@@ -1,69 +1,80 @@
 import React, { useState } from 'react';
 import { Download, Lock, CheckCircle2 } from 'lucide-react';
-import { buildKmlDocument, exportKmzBytes, validateKmlStructure } from '../../export/kmlExporter';
+import { buildKmlDocument, validateKmlStructure, type KmlExportOptions } from '../../export/kmlExporter';
 import { writeXlsxBytes } from '../../export/xlsxWriter';
 import { anonymiseInventory } from '../../export/anonymiser';
-import { packProject, RNIS_APP_VERSION } from '../../core/project';
+import { RNIS_APP_VERSION } from '../../core/project';
+import { describePeriod } from '../../kpi/kpiEngine';
+import { countFindings, MAX_STORED_PER_RULE } from '../../rules/engine';
+import type { RunJob } from './ImportWizardView';
 import { downloadBlob, escapeCsvCell } from '../../core/security';
 import type { RnisConfig } from '../../config/defaults';
-import type { ProjectState, Tech } from '../../model/types';
+import type { KpiCellSummary, ProblemArea, ProjectState, Tech } from '../../model/types';
 
 interface ExportCentreViewProps {
   project: ProjectState;
   config: RnisConfig;
   selectedKpiId: string;
   onLog: (action: string, detail: string) => void;
+  selectedArea: ProblemArea | null;
+  run: RunJob;
+  onSaved: (password: string) => void;
 }
 
-export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, config, selectedKpiId, onLog }) => {
+const CLASSES: [KpiCellSummary['status'], string][] = [['critical', 'Critical'], ['bad', 'Bad'], ['warning', 'Warning'], ['good', 'Good'], ['low_samples', 'Low samples'], ['no_data', 'No data']];
+const field = 'w-full h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800';
+
+export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, config, selectedKpiId, onLog, selectedArea, run, onSaved }) => {
   const [profile, setProfile] = useState<'pro' | 'web_safe'>('pro');
-  const [radiusMode, setRadiusMode] = useState<'adaptive' | 'urban' | 'suburban' | 'rural'>('adaptive');
-  const [palette, setPalette] = useState<'traffic' | 'colorblind'>('traffic');
+  const [radiusMode, setRadiusMode] = useState<'adaptive' | 'urban' | 'suburban' | 'rural'>(config.ui.defaultRadiusMode);
+  const [palette, setPalette] = useState<'traffic' | 'colorblind'>(config.ui.defaultPalette === 'colorblind' ? 'colorblind' : 'traffic');
   const [topN, setTopN] = useState(15);
   const [projPassword, setProjPassword] = useState('');
   const [projMode, setProjMode] = useState<'full' | 'lite'>('full');
   const [status, setStatus] = useState<string | null>(null);
 
-  const includeTechs: Tech[] = ['2G', '3G', '4G', '5G'];
-  const kmlOpts = {
-    projectName: project.name,
-    periodLabel: 'Latest 7 days',
-    profile,
-    radiusMode,
-    palette,
-    kpiId: selectedKpiId,
-    topN,
-    includeTechs,
-    includeProblemAreas: true,
-    includeViolations: true,
-    includeNeighbors: false,
-    includeLabels: true,
-    maxWebSafeFeatures: config.viewerLimits.webSafeMaxFeatures,
+  const [kpiId, setKpiId] = useState(selectedKpiId);
+  const [includeTechs, setTechs] = useState<Tech[]>(['2G', '3G', '4G', '5G']);
+  const [regions, setRegions] = useState<string[]>([]);
+  const [clusters, setClusters] = useState<string[]>([]);
+  const [bands, setBands] = useState<string[]>([]);
+  const [kpiClasses, setClasses] = useState<KpiCellSummary['status'][]>([]);
+  const [worstBy, setWorstBy] = useState<'kpi' | 'wcs'>('kpi');
+  const [areaOnly, setAreaOnly] = useState(Boolean(selectedArea));
+  const [layers, setLayers] = useState({ includeSitePins: true, includeTopWorst: true, includeProblemAreas: true, includeViolations: true, includeNeighbors: false, includeLabels: true });
+  const uniq = (v: string[]) => [...new Set(v.filter(Boolean))].sort();
+  const all = { regions: uniq(project.cells.map(c => c.region)), clusters: uniq(project.cells.map(c => c.cluster)), bands: uniq(project.cells.map(c => c.band)) };
+  const toggle = <T,>(list: T[], v: T, on: boolean) => (on ? [...list, v] : list.filter(x => x !== v));
+  const period = describePeriod(project.kpiRawPoints, config.analysis.periodDays, config.defaultTimeZone);
+  const kmlOpts: KmlExportOptions = {
+    projectName: project.name, periodLabel: period, profile, radiusMode, palette, kpiId, topN, includeTechs, regions, clusters, bands, kpiClasses, worstBy, ...layers,
+    cellKeys: areaOnly && selectedArea ? selectedArea.cellKeys : undefined, relations: project.relations,
+    maxWebSafeFeatures: profile === 'pro' ? config.viewerLimits.proWarningFeatures : config.viewerLimits.webSafeMaxFeatures,
   };
+  const fileBase = project.name.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'RNIS';
 
   const handleKmz = async () => {
-    const { bytes, featureCount, warnings } = await exportKmzBytes(
-      project.sites, project.cells, project.kpiSummaries, project.worstCells, project.problemAreas, project.violations, kmlOpts, config.kpiCatalog
-    );
-    const copy = new Uint8Array(bytes.byteLength); copy.set(bytes);
-    downloadBlob(new Blob([copy], { type: 'application/vnd.google-earth.kmz' }), `RNIS_${profile}.kmz`);
-    const msg = `Exported RNIS_${profile}.kmz (${featureCount} features${warnings.length ? `, warning: ${warnings[0]}` : ''}).`;
+    const res = await run('Google Earth export', 'kmz', { project, config, options: kmlOpts });
+    if (!res) return;
+    downloadBlob(new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/vnd.google-earth.kmz' }), `${fileBase}_${kpiId}.kmz`);
+    const msg = `Exported ${fileBase}_${kpiId}.kmz with ${res.featureCount.toLocaleString()} features. ${res.warnings.join(' ')}`.trim();
     setStatus(msg);
     onLog('EXPORT_KMZ', msg);
   };
 
   const handleKml = () => {
-    const { kml, featureCount } = buildKmlDocument(
-      project.sites, project.cells, project.kpiSummaries, project.worstCells, project.problemAreas, project.violations, { ...kmlOpts, profile: 'web_safe' }, config.kpiCatalog, false
+    const { kml, featureCount, warnings } = buildKmlDocument(
+      project.sites, project.cells, project.kpiSummaries, project.worstCells, project.problemAreas, project.violations, { ...kmlOpts, profile: 'web_safe', maxWebSafeFeatures: config.viewerLimits.webSafeMaxFeatures }, config.kpiCatalog, false
     );
     const check = validateKmlStructure(kml);
-    downloadBlob(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }), 'RNIS_Export.kml');
-    const msg = `Exported RNIS_Export.kml (${featureCount} features, structure ${check.valid ? 'valid' : 'errors: ' + check.errors.join(', ')}).`;
+    downloadBlob(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }), `${fileBase}_${kpiId}.kml`);
+    const msg = `Exported ${fileBase}_${kpiId}.kml with ${featureCount.toLocaleString()} features${check.valid ? '' : `, structure problems: ${check.errors.join(', ')}`}. ${warnings.join(' ')}`.trim();
     setStatus(msg);
     onLog('EXPORT_KML', msg);
   };
 
   const handleExcelReport = () => {
+    const nameByKey = new Map(project.cells.map(c => [c.cellKey, c.cellName]));
     const bytes = writeXlsxBytes([
       {
         name: 'Cover',
@@ -73,24 +84,29 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
           ['Tool Version', `RNIS ${RNIS_APP_VERSION}`],
           ['Generated At', new Date().toISOString()],
           ['Sites / Cells', `${project.sites.length} / ${project.cells.length}`],
-          ['Active Rule Findings', project.violations.filter(v => !v.excepted).length],
-          ['Threshold Label', 'Engineering defaults (not 3GPP unless Basis=S)'],
+          ['Active Rule Findings', countFindings(project.ruleSummaries)],
+          ['KPI Period', period],
+          ['Time Zone', config.defaultTimeZone],
+          ['Rule Audit Source', config.analysis.logicalSource === 'dump' ? 'Live dump values, CSDB fills gaps' : 'CSDB values, dump fills gaps'],
+          ['Degradation Detectors', config.analysis.detectors.join(', ')],
+          ['Results', project.resultsStale ? 'OUT OF DATE: data or settings changed after the last calculation' : 'Up to date'],
+          ['Thresholds', 'Engineering defaults unless changed. Only rules with basis S are 3GPP limits.'],
         ],
       },
       {
         name: 'Worst Cells',
         headers: ['Rank', 'Cell', 'Site', 'Tech', 'WCS', 'Persistence', 'Dominant KPI'],
-        rows: project.worstCells.slice(0, 200).map((w, i) => [i + 1, w.cellName, w.siteCode, w.tech, w.wcs, w.persistence, w.dominantKpiId]),
+        rows: project.worstCells.filter(w => w.wcs > 0).map((w, i) => [i + 1, w.cellName, w.siteCode, w.tech, w.wcs, w.persistence, w.dominantKpiId]),
       },
       {
         name: 'Rule Violations',
-        headers: ['Rule', 'Basis', 'Severity', 'Tech', 'Cells', 'Message', 'Recommendation'],
-        rows: project.violations.map(v => [v.ruleId, v.basis, v.severity, v.tech, v.cellNames.join(' <-> '), v.message, v.recommendation]),
+        headers: ['Rule', 'Basis', 'Severity', 'Tech', 'Cells', 'Message', 'Recommendation', 'Reference', 'Accepted Until', 'Reason'],
+        rows: project.violations.map(v => [v.ruleId, v.basis, v.severity, v.tech, v.cellNames.join(' / '), v.message, v.recommendation, v.reference, v.excepted ? v.exceptionExpiry ?? '' : '', v.exceptionReason ?? '']),
       },
       {
         name: 'Rule Coverage',
-        headers: ['Rule', 'Title', 'Basis', 'Status', 'Evaluated', 'Scope', 'Findings'],
-        rows: project.ruleSummaries.map(s => [s.ruleId, s.title, s.basis, s.status, s.evaluatedCount, s.totalScopeCount, s.violationCount]),
+        headers: ['Rule', 'Title', 'Basis', 'Status', 'Evaluated', 'Scope', 'Findings', 'Accepted', 'Note'],
+        rows: project.ruleSummaries.map(s => [s.ruleId, s.title, s.basis, s.status, s.evaluatedCount, s.totalScopeCount, s.violationCount, s.exceptedCount ?? 0, s.notListed ? `Only the first ${MAX_STORED_PER_RULE} findings are listed` : s.notEvaluatedReason ?? '']),
       },
       {
         name: 'Problem Areas',
@@ -100,33 +116,49 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
       {
         name: 'Correlation',
         headers: ['Bucket', 'Site', 'MRBTS', 'CSDB Cell', 'Dump Cell', 'Note'],
-        rows: project.correlations.map(c => [c.bucket, c.siteCode, c.mrbtsId || '', c.csdbCellName || '', c.dumpCellName || '', c.note || c.diffs.map(d => `${d.field}: ${d.csdbValue} vs ${d.dumpValue}`).join('; ')]),
+        rows: project.correlations.map(c => [c.bucket, c.siteCode, c.mrbtsId || '', c.csdbCellName || '', c.dumpCellName || '', c.note || c.diffs.map(d => `${d.field}: ${d.csdbValue} vs ${d.dumpValue}${d.resolution ? ` (${d.resolution})` : ''}`).join('; ')]),
+      },
+      {
+        name: 'KPI Results',
+        headers: ['Cell', 'KPI', 'Value', 'Samples', 'Failures', 'Status', 'Degraded', 'Detected By', 'Persistence', 'Baseline'],
+        rows: project.kpiSummaries.map(k => [nameByKey.get(k.cellKey) ?? k.cellKey, k.kpiId, k.value, k.samples, k.failures, k.status, k.degraded ? 'Yes' : 'No', k.detectorHits.join(', '), k.persistence, k.baseline]),
+      },
+      {
+        name: 'KPI Rows Not Used',
+        headers: ['File', 'Row', 'Cell Key', 'Reason'],
+        rows: project.unmatchedKpiRows.map(u => [u.file, u.row, u.cellKey, u.reason]),
+      },
+      {
+        name: 'Settings Used',
+        headers: ['Parameter', 'Value'],
+        rows: [...Object.entries(config.ruleParams), ['disabledRules', config.analysis.disabledRules.join(', ') || 'none'] as [string, string]],
       },
     ]);
     const copy = new Uint8Array(bytes.byteLength); copy.set(bytes);
-    downloadBlob(new Blob([copy], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'RNIS_Audit_Report.xlsx');
-    setStatus('Exported RNIS_Audit_Report.xlsx (6 sheets, formula-injection safe).');
+    downloadBlob(new Blob([copy], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${fileBase}_Report.xlsx`);
+    setStatus(`Exported ${fileBase}_Report.xlsx with 9 sheets.`);
     onLog('EXPORT_XLSX', 'Exported multi-sheet Excel Audit Report.');
   };
 
   const handleAnonymise = () => {
     const res = anonymiseInventory(project.sites, project.cells);
     downloadBlob(new Blob([res.csv], { type: 'text/csv;charset=utf-8' }), 'RNIS_Anonymised_CSDB.csv');
-    setStatus(`Exported anonymised CSV (${res.siteMapCount} sites, ${res.cellMapCount} cells shifted). ${res.notice}`);
+    setStatus(`Exported anonymised CSV (${res.siteMapCount} sites, ${res.cellMapCount} cells). ${res.notice}`);
     onLog('EXPORT_ANON', `Anonymised ${res.cellMapCount} cells.`);
   };
 
   const handleSaveRnisproj = async () => {
-    const bytes = await packProject(project, config, { mode: projMode, password: projPassword || undefined });
-    const copy = new Uint8Array(bytes.byteLength); copy.set(bytes);
-    downloadBlob(new Blob([copy], { type: 'application/octet-stream' }), `${project.name.replace(/\s+/g, '_')}.rnisproj`);
-    setStatus(`Saved ${projMode} project archive${projPassword ? ' (AES-256-GCM encrypted)' : ''} with SHA-256 manifest.`);
+    const bytes = await run('Save project', 'saveProject', { project, config, mode: projMode, password: projPassword || undefined });
+    if (!bytes) return;
+    downloadBlob(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }), `${fileBase}.rnisproj`);
+    setStatus(`Saved ${fileBase}.rnisproj${projPassword ? ', encrypted' : ''}.${projMode === 'lite' ? ' A lite file has no raw data, so its results cannot be recalculated later.' : ''}`);
+    if (projMode === 'full') onSaved(projPassword);
     onLog('PROJECT_SAVED', `Saved .rnisproj (${projMode}${projPassword ? ', encrypted' : ''}).`);
   };
 
   const handleWorstCsv = () => {
     const lines = ['Rank,Cell,Site,Tech,WCS,Persistence,DominantKPI'];
-    project.worstCells.slice(0, 200).forEach((w, i) => {
+    project.worstCells.filter(w => w.wcs > 0).forEach((w, i) => {
       lines.push([i + 1, w.cellName, w.siteCode, w.tech, w.wcs, w.persistence, w.dominantKpiId].map(escapeCsvCell).join(','));
     });
     downloadBlob(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }), 'RNIS_WorstCells.csv');
@@ -137,9 +169,10 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
     <div className="p-6 max-w-5xl mx-auto space-y-5">
       <div>
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Export Centre</h1>
-        <p className="text-xs text-slate-500">Exports generate proposals and reports only — never live-network configuration scripts.</p>
+        <p className="text-xs text-slate-500">Reports only. The tool never creates configuration scripts for the live network.</p>
       </div>
 
+      {project.resultsStale && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">Data or settings changed after the last calculation. Press Recalculate in the top bar before you export.</div>}
       {status && (
         <div className="p-3 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" /> {status}
@@ -170,10 +203,24 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
               </select>
             </label>
             <label className="space-y-1">
-              <span className="text-slate-500">Top-N worst in legend</span>
-              <input type="number" min={5} max={50} value={topN} onChange={e => setTopN(Number(e.target.value) || 15)} className="w-full h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800 tabular-nums" />
+              <span className="text-slate-500">Number of worst cells</span>
+              <input type="number" min={1} max={500} value={topN} onChange={e => setTopN(Math.max(1, Math.min(500, Math.floor(Number(e.target.value)) || 1)))} className="w-full h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800 tabular-nums" />
             </label>
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="space-y-1"><span className="text-slate-500">Colour cells by KPI</span><select aria-label="KPI" value={kpiId} onChange={e => setKpiId(e.target.value)} className={field}>{config.kpiCatalog.map(k => <option key={k.id} value={k.id}>{k.tech} {k.name}</option>)}</select></label>
+            <label className="space-y-1"><span className="text-slate-500">Rank worst cells by</span><select aria-label="Rank by" value={worstBy} onChange={e => setWorstBy(e.target.value as 'kpi')} className={field}><option value="kpi">This KPI</option><option value="wcs">Overall worst cell score</option></select></label>
+          </div>
+          <div className="flex flex-wrap gap-3">{(['2G', '3G', '4G', '5G'] as Tech[]).map(x => <label key={x} className="flex gap-1.5"><input type="checkbox" checked={includeTechs.includes(x)} onChange={e => setTechs(toggle(includeTechs, x, e.target.checked))} />{x}</label>)}</div>
+          <div className="flex flex-wrap gap-3">{([['includeSitePins', 'Site pins'], ['includeTopWorst', 'Worst cells'], ['includeProblemAreas', 'Problem areas'], ['includeViolations', 'Rule findings'], ['includeNeighbors', 'Neighbours'], ['includeLabels', 'PCI in labels']] as const).map(([k, l]) => <label key={k} className="flex gap-1.5"><input type="checkbox" checked={layers[k]} onChange={e => setLayers({ ...layers, [k]: e.target.checked })} />{l}</label>)}</div>
+          <details>
+            <summary className="cursor-pointer text-slate-500">Filter: {[regions.length && `${regions.length} region(s)`, clusters.length && `${clusters.length} cluster(s)`, bands.length && `${bands.length} band(s)`, kpiClasses.length && `${kpiClasses.length} KPI class(es)`].filter(Boolean).join(', ') || 'all cells'}</summary>
+            <div className="mt-2 space-y-2 max-h-52 overflow-y-auto">
+              {([['Region', all.regions, regions, setRegions], ['Cluster', all.clusters, clusters, setClusters], ['Band', all.bands, bands, setBands]] as const).map(([l, opts, val, set]) => opts.length > 0 && <div key={l}><div className="font-medium">{l}</div><div className="flex flex-wrap gap-x-3 gap-y-1">{opts.map(o => <label key={o} className="flex gap-1.5"><input type="checkbox" checked={val.includes(o)} onChange={e => set(toggle(val, o, e.target.checked))} />{o}</label>)}</div></div>)}
+              <div><div className="font-medium">KPI class</div><div className="flex flex-wrap gap-x-3 gap-y-1">{CLASSES.map(([v, l]) => <label key={v} className="flex gap-1.5"><input type="checkbox" checked={kpiClasses.includes(v)} onChange={e => setClasses(toggle(kpiClasses, v, e.target.checked))} />{l}</label>)}</div></div>
+            </div>
+          </details>
+          {selectedArea && <label className="flex gap-1.5"><input type="checkbox" checked={areaOnly} onChange={e => setAreaOnly(e.target.checked)} />Only the selected problem area ({selectedArea.cellKeys.length} cells)</label>}
           <div className="flex gap-2 pt-1">
             <button onClick={handleKmz} disabled={project.cells.length === 0} className="h-8 px-3 bg-[var(--rnis-accent)] text-white rounded font-medium disabled:opacity-40 flex items-center gap-1.5">
               <Download className="w-3.5 h-3.5" /> Export KMZ

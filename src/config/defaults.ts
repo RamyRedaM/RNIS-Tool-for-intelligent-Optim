@@ -73,6 +73,8 @@ export interface ParamDictCandidate {
   enumMap?: Record<string, string> | null;
   confidence: 'A' | 'B' | 'C';
   note: string;
+  /** Raw values up to this limit are already in engineering units, so scale is not applied. */
+  engineeringUpTo?: number;
 }
 
 export interface ParamDictEntry {
@@ -136,6 +138,19 @@ export interface RnisConfig {
     robustZThreshold: number;
     persistenceMinN: number;
     persistenceWindowM: number;
+    mod3MaxDistanceKm: number;
+    missingNeighborMaxDistanceKm: number;
+    ruralIsdKm: number;
+    cioSymmetryMaxDb: number;
+    powerToleranceDb: number;
+  };
+  analysis: {
+    /** Which source the rule audit trusts when CSDB and dump disagree. */
+    logicalSource: 'dump' | 'csdb';
+    /** 0 = all data, otherwise only the last N days of the imported KPIs. */
+    periodDays: number;
+    detectors: ('absolute' | 'relative' | 'statistical')[];
+    disabledRules: string[];
   };
   diagnosticPatterns: {
     id: string;
@@ -164,16 +179,16 @@ export const DEFAULT_BAND_TABLES: RnisConfig['bands'] = {
     { band: 'B42', fDlLow: 3400, nOffsDl: 41590, nDlMin: 41590, nDlMax: 43589, fUlLow: 3400, nOffsUl: 41590, allowedBwMHz: [5, 10, 15, 20], duplex: 'TDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
   ],
   nr: [
-    { band: 'n1', dlArfcnMin: 422000, dlArfcnMax: 434000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 5279, gscnMax: 5419, gscnSteps: [1], fDlLow: 2110, fDlHigh: 2170, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40], source: 'TS 38.101-1 (seed)', verified: true },
-    { band: 'n3', dlArfcnMin: 361000, dlArfcnMax: 376000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 4517, gscnMax: 4693, gscnSteps: [1], fDlLow: 1805, fDlHigh: 1880, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40], source: 'TS 38.101-1 (seed)', verified: true },
-    { band: 'n7', dlArfcnMin: 524000, dlArfcnMax: 538000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 6554, gscnMax: 6718, gscnSteps: [1], fDlLow: 2620, fDlHigh: 2690, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40, 50], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n1', dlArfcnMin: 422000, dlArfcnMax: 434000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 5279, gscnMax: 5419, gscnSteps: [1], fDlLow: 2110, fDlHigh: 2170, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n3', dlArfcnMin: 361000, dlArfcnMax: 376000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 4517, gscnMax: 4693, gscnSteps: [1], fDlLow: 1805, fDlHigh: 1880, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 35, 40, 45, 50], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n7', dlArfcnMin: 524000, dlArfcnMax: 538000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 6554, gscnMax: 6718, gscnSteps: [1], fDlLow: 2620, fDlHigh: 2690, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 35, 40, 50], source: 'TS 38.101-1 (seed)', verified: true },
     { band: 'n8', dlArfcnMin: 185000, dlArfcnMax: 192000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 2318, gscnMax: 2395, gscnSteps: [1], fDlLow: 925, fDlHigh: 960, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 35], source: 'TS 38.101-1 (seed)', verified: true },
     { band: 'n20', dlArfcnMin: 158200, dlArfcnMax: 164200, dlSteps: [20], ssbScsKHz: [15], gscnMin: 1982, gscnMax: 2047, gscnSteps: [1], fDlLow: 791, fDlHigh: 821, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20], source: 'TS 38.101-1 (seed)', verified: true },
     { band: 'n28', dlArfcnMin: 151600, dlArfcnMax: 160600, dlSteps: [20], ssbScsKHz: [15], gscnMin: 1901, gscnMax: 2002, gscnSteps: [1], fDlLow: 758, fDlHigh: 803, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30], source: 'TS 38.101-1 (seed)', verified: true },
-    { band: 'n40', dlArfcnMin: 460000, dlArfcnMax: 480000, dlSteps: [20], ssbScsKHz: [30], gscnMin: 5762, gscnMax: 5989, gscnSteps: [1], fDlLow: 2300, fDlHigh: 2400, duplex: 'TDD', allowedBwMHz: [20, 30, 40, 50, 60, 80, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n40', dlArfcnMin: 460000, dlArfcnMax: 480000, dlSteps: [20], ssbScsKHz: [30], gscnMin: 5762, gscnMax: 5989, gscnSteps: [1], fDlLow: 2300, fDlHigh: 2400, duplex: 'TDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
     { band: 'n41', dlArfcnMin: 499200, dlArfcnMax: 537999, dlSteps: [3, 6], ssbScsKHz: [15, 30], gscnMin: 6246, gscnMax: 6717, gscnSteps: [3], fDlLow: 2496, fDlHigh: 2690, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
-    { band: 'n77', dlArfcnMin: 620000, dlArfcnMax: 680000, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8329, gscnSteps: [1], fDlLow: 3300, fDlHigh: 4200, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
-    { band: 'n78', dlArfcnMin: 620000, dlArfcnMax: 653333, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8051, gscnSteps: [1], fDlLow: 3300, fDlHigh: 3800, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n77', dlArfcnMin: 620000, dlArfcnMax: 680000, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8329, gscnSteps: [1], fDlLow: 3300, fDlHigh: 4200, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n78', dlArfcnMin: 620000, dlArfcnMax: 653333, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8051, gscnSteps: [1], fDlLow: 3300, fDlHigh: 3800, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
     { band: 'n79', dlArfcnMin: 693334, dlArfcnMax: 733333, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 8480, gscnMax: 8880, gscnSteps: [16], fDlLow: 4400, fDlHigh: 5000, duplex: 'TDD', allowedBwMHz: [40, 50, 60, 80, 100], source: 'VERIFY against TS 38.104', verified: false },
   ],
   umts: [
@@ -218,6 +233,8 @@ export const DEFAULT_SYNONYMS: Record<string, string[]> = {
   gnbId: ['gnb_id', 'gnbid', 'gnodeb_id', 'gnodebid', 'nrbts_id', 'nrbts', 'nr_node_id', 'gnb', 'g_nb_id', 'nb5g_id', 'bts5g_id', 'nr_gnb', 'gnb_no', 'gnb_key', '5g_node_id'],
   rncId: ['rnc_id', 'rncid', 'rnc', 'controller_id', 'bsc_rnc', 'rnc_no', 'umts_rnc', '3g_rnc', 'rnc_code', 'rnc_ref', 'utran_rnc', 'rnc_key', 'parent_rnc', 'ctrl_id', 'rnc_num'],
   pMaxDbm: ['pmax', 'p_max', 'tx_power', 'power', 'max_power', 'cell_power', 'rs_power', 'power_dbm', 'tx_pwr', 'pwr_dbm', 'dl_power', 'max_tx_pwr', 'eirp', 'cpich_pwr', 'ref_power'],
+  plannedRadiusKm: ['planned_radius', 'cell_radius', 'planned_cell_radius', 'design_radius', 'planned_radius_km', 'cell_radius_km', 'cell_range', 'planned_range'],
+  taP95Km: ['ta_p95', 'ta_95', 'timing_advance_p95', 'ta_p95_km', 'p95_ta_km', 'ta_distance_p95'],
   time: ['time', 'timestamp', 'datetime', 'date_time', 'period_start', 'period_start_time', 'hour', 'date', 'ts', 'start_time', 'interval', 'begintime', 'sample_time', 'log_time', 'day'],
 };
 
@@ -248,8 +265,8 @@ export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
   {
     field: 'lte.dlBwMHz', label: 'LTE DL Bandwidth (MHz)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 1.4, plausibleMax: 20,
     candidates: [
-      { class: 'LNCEL_FDD', param: 'dlChBw', scale: 0.1, offset: 0, confidence: 'B', note: 'Stored in 0.1 MHz units (200 = 20 MHz).' },
-      { class: 'LNCEL_TDD', param: 'chBw', scale: 0.1, offset: 0, confidence: 'B', note: 'Stored in 0.1 MHz units.' },
+      { class: 'LNCEL_FDD', param: 'dlChBw', scale: 0.1, offset: 0, engineeringUpTo: 20, confidence: 'B', note: 'Stored in 0.1 MHz units (200 = 20 MHz).' },
+      { class: 'LNCEL_TDD', param: 'chBw', scale: 0.1, offset: 0, engineeringUpTo: 20, confidence: 'B', note: 'Stored in 0.1 MHz units.' },
     ],
   },
   {
@@ -277,11 +294,11 @@ export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
   },
   {
     field: 'lte.pMaxDbm', label: 'LTE pMax (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 60,
-    candidates: [{ class: 'LNCEL', param: 'pMax', scale: 0.1, offset: 0, confidence: 'B', note: 'Check scale (0.1 dB is common: 430 = 43.0 dBm).' }],
+    candidates: [{ class: 'LNCEL', param: 'pMax', scale: 0.1, offset: 0, engineeringUpTo: 60, confidence: 'B', note: 'Check scale (0.1 dB is common: 430 = 43.0 dBm).' }],
   },
   {
     field: 'lte.a1ThresholdDbm', label: 'LTE A1 Stop (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44,
-    candidates: [{ class: 'LNCEL', param: 'threshold1', scale: 1, offset: -140, confidence: 'C', note: 'Stored relative to -140 dBm (e.g. 21 = -119 dBm). VERIFY.' }],
+    candidates: [{ class: 'LNCEL', param: 'threshold2a', scale: 1, offset: -140, confidence: 'B', note: 'A1: stops inter-frequency measurement. Stored relative to -140 dBm (21 = -119 dBm). Not threshold1, which starts intra-frequency measurement.' }],
   },
   {
     field: 'lte.a2ThresholdDbm', label: 'LTE A2 Start (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44,
@@ -333,6 +350,20 @@ export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
     field: 'umts.lac', label: 'UMTS LAC', tech: '3G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 65535,
     candidates: [{ class: 'WCEL', param: 'LAC', scale: 1, offset: 0, confidence: 'B', note: 'Location area code.' }],
   },
+  { field: 'lte.a3OffsetDb', label: 'LTE A3 Offset (dB)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -15, plausibleMax: 15, candidates: [{ class: 'LNCEL', param: 'a3Offset', scale: 0.5, offset: 0, confidence: 'C', note: 'Stored in 0.5 dB steps. VERIFY.' }] },
+  { field: 'lte.hysA3Db', label: 'LTE A3 Hysteresis (dB)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 15, candidates: [{ class: 'LNCEL', param: 'hysA3Offset', scale: 0.5, offset: 0, confidence: 'C', note: 'Stored in 0.5 dB steps. VERIFY.' }] },
+  { field: 'lte.a3TttMs', label: 'LTE A3 Time to Trigger (ms)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 5120, candidates: [{ class: 'LNCEL', param: 'a3TimeToTrigger', scale: 1, offset: 0, confidence: 'C', note: 'May be an enumeration. VERIFY.' }] },
+  { field: 'lte.a5Threshold1Dbm', label: 'LTE A5 Serving Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold3', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
+  { field: 'lte.a5Threshold2Dbm', label: 'LTE A5 Target Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold3a', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
+  { field: 'lte.blindRedirThresholdDbm', label: 'LTE Blind Redirect Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold4', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
+  { field: 'lte.qRxLevMinDbm', label: 'LTE qRxLevMin (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, candidates: [{ class: 'SIB', param: 'qrxlevmin', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY class, name and unit.' }, { class: 'LNCEL', param: 'qrxlevmin', scale: 1, offset: 0, confidence: 'C', note: 'Older release location.' }] },
+  { field: 'lte.deltaSs', label: 'LTE groupAssignmentPUSCH', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 29, candidates: [{ class: 'LNCEL', param: 'grpAssigPUSCH', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }, { class: 'LNCEL_FDD', param: 'grpAssigPUSCH', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }] },
+  { field: 'lte.tddConfig', label: 'LTE TDD UL/DL Configuration', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 6, candidates: [{ class: 'LNCEL_TDD', param: 'tddFrameConf', scale: 1, offset: 0, confidence: 'B', note: 'Seen in public planning material.' }, { class: 'LNCEL_TDD', param: 'subframeAssignment', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }] },
+  { field: 'lte.tddSpecialSf', label: 'LTE TDD Special Subframe', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 10, candidates: [{ class: 'LNCEL_TDD', param: 'tddSpecSubfConf', scale: 1, offset: 0, confidence: 'B', note: 'Seen in public planning material.' }, { class: 'LNCEL_TDD', param: 'specialSubframePattern', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }] },
+  { field: 'nr.zczc', label: 'NR Zero Correlation Zone Index', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 15, candidates: [{ class: 'NRCELL', param: 'zeroCorrelationZoneConfig', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }, { class: 'NRCELL', param: 'prachCS', scale: 1, offset: 0, confidence: 'C', note: 'VERIFY.' }] },
+  { field: 'nr.prachConfigIndex', label: 'NR PRACH Config Index', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 255, candidates: [{ class: 'NRCELL', param: 'prachConfigurationIndex', scale: 1, offset: 0, confidence: 'B', note: 'Needed to judge real PRACH overlap.' }] },
+  { field: 'nr.msg1FreqStart', label: 'NR msg1 Frequency Start', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 274, candidates: [{ class: 'NRCELL', param: 'msg1FrequencyStart', scale: 1, offset: 0, confidence: 'B', note: 'Needed to judge real PRACH overlap.' }] },
+  { field: 'nr.pMaxDbm', label: 'NR pMax (dBm)', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 60, candidates: [{ class: 'NRCELL', param: 'pMax', scale: 0.1, offset: 0, engineeringUpTo: 60, confidence: 'C', note: 'Check scale.' }] },
   {
     field: 'common.retTilt', label: 'RET Electrical Tilt (deg)', tech: 'common', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -5, plausibleMax: 20,
     candidates: [{ class: 'RETU', param: 'angle', scale: 0.1, offset: 0, confidence: 'C', note: 'Often stored in 0.1 degree units. VERIFY.' }],
@@ -399,6 +430,17 @@ export const DEFAULT_CONFIG: RnisConfig = {
     robustZThreshold: 3.0,
     persistenceMinN: 3,
     persistenceWindowM: 7,
+    mod3MaxDistanceKm: 1.8,
+    missingNeighborMaxDistanceKm: 2.5,
+    ruralIsdKm: 3,
+    cioSymmetryMaxDb: 3,
+    powerToleranceDb: 3,
+  },
+  analysis: {
+    logicalSource: 'dump',
+    periodDays: 0,
+    detectors: ['absolute', 'relative', 'statistical'],
+    disabledRules: [],
   },
   diagnosticPatterns: [
     { id: 'DP1', kpiPattern: 'Low handover success to one target', lookFor: ['PCI confusion', 'Stale external data', 'One-way relation', 'Blocked handover'], relatedRules: ['LTE-PCI-003', 'LTE-NBR-005', 'LTE-NBR-002', 'LTE-NBR-006'] },
@@ -411,8 +453,83 @@ export const DEFAULT_CONFIG: RnisConfig = {
     { id: 'DP8', kpiPattern: 'Availability drop on many sites at once', lookFor: ['Transport hub failure', 'Power outage'], relatedRules: [] },
   ],
   ui: {
-    accentColor: '#0f52ba',
+    accentColor: '#0071e3',
     defaultPalette: 'traffic',
     defaultRadiusMode: 'adaptive',
   },
 };
+
+
+type Plain = Record<string, unknown>;
+const isPlain = (v: unknown): v is Plain => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Complete a saved or edited config with defaults, so older project files never leave a setting undefined. */
+export function mergeConfig(saved: unknown, base: RnisConfig = DEFAULT_CONFIG): RnisConfig {
+  const merge = (b: unknown, s: unknown): unknown => {
+    if (s === undefined || s === null) return b;
+    if (isPlain(b) && isPlain(s)) {
+      const out: Plain = { ...b };
+      for (const k of Object.keys(s)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        out[k] = merge(b[k], s[k]);
+      }
+      return out;
+    }
+    return s;
+  };
+  const m = merge(base, saved) as RnisConfig;
+  // Dictionary fields added in later versions must be available to older projects.
+  const have = new Set(m.paramDictionaryNokia.map(e => e.field));
+  return { ...m, paramDictionaryNokia: [...m.paramDictionaryNokia, ...base.paramDictionaryNokia.filter(e => !have.has(e.field))] };
+}
+
+/** Validate one settings section. Returns plain-language problems; an empty list means it can be applied. */
+export function validateConfigSection(section: keyof RnisConfig, value: unknown, base: RnisConfig = DEFAULT_CONFIG): string[] {
+  const errs: string[] = [];
+  const def = base[section];
+  if (Array.isArray(def) !== Array.isArray(value) || typeof def !== typeof value || value === null) return [`"${section}" must be ${Array.isArray(def) ? 'a list' : `of type ${typeof def}`}.`];
+  if (isPlain(def) && isPlain(value)) {
+    for (const k of Object.keys(value)) if (!(k in def) && section !== 'synonyms') errs.push(`Unknown setting "${k}".`);
+    for (const k of Object.keys(def)) {
+      const v = (value as Plain)[k];
+      if (v === undefined) { if (section !== 'synonyms') errs.push(`Missing setting "${k}".`); continue; }
+      const d = (def as Plain)[k];
+      if (typeof d === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) errs.push(`"${k}" must be a number.`);
+      else if (Array.isArray(d) !== Array.isArray(v) || typeof d !== typeof v) errs.push(`"${k}" has the wrong type.`);
+    }
+  }
+  if (errs.length) return errs;
+  if (section === 'ruleParams') {
+    const p = value as RnisConfig['ruleParams'];
+    for (const [k, v] of Object.entries(p)) if (v < 0 && !k.startsWith('b1') && !k.startsWith('a3')) errs.push(`"${k}" cannot be negative.`);
+    if (p.a3EffectiveMinDb > p.a3EffectiveMaxDb) errs.push('a3EffectiveMinDb must not exceed a3EffectiveMaxDb.');
+    if (p.b1MinDbm > p.b1MaxDbm) errs.push('b1MinDbm must not exceed b1MaxDbm.');
+    if (p.clusterMinSites < 2) errs.push('clusterMinSites must be at least 2.');
+    for (const k of ['clusterDegradedShare', 'layerWideShare'] as const) if (p[k] > 1) errs.push(`"${k}" is a share from 0 to 1.`);
+    if (p.persistenceMinN > p.persistenceWindowM) errs.push('persistenceMinN must not exceed persistenceWindowM.');
+  }
+  if (section === 'countryBounds') {
+    const c = value as RnisConfig['countryBounds'];
+    if (c.latMin >= c.latMax || c.lonMin >= c.lonMax) errs.push('Minimum must be below maximum.');
+    if (c.latMin < -90 || c.latMax > 90 || c.lonMin < -180 || c.lonMax > 180) errs.push('Bounds must be valid latitude and longitude.');
+  }
+  if (section === 'analysis') {
+    const a = value as RnisConfig['analysis'];
+    if (!['dump', 'csdb'].includes(a.logicalSource)) errs.push('logicalSource must be "dump" or "csdb".');
+    if (a.periodDays < 0) errs.push('periodDays cannot be negative.');
+    if (a.detectors.some(d => !['absolute', 'relative', 'statistical'].includes(d))) errs.push('detectors may contain absolute, relative, statistical.');
+  }
+  if (section === 'kpiCatalog') {
+    const ids = new Set<string>();
+    (value as KpiCatalogEntry[]).forEach((k, i) => {
+      const n = k?.id || `entry ${i + 1}`;
+      if (!k?.id) errs.push(`KPI ${i + 1} has no id.`);
+      if (ids.has(k?.id)) errs.push(`Duplicate KPI id "${k.id}".`);
+      ids.add(k?.id);
+      for (const f of ['good', 'bad', 'critical', 'minSamples', 'weight'] as const) if (typeof k?.[f] !== 'number' || !Number.isFinite(k[f])) errs.push(`${n}: "${f}" must be a number.`);
+      if (k?.direction === 'higher_better' && !(k.good >= k.bad && k.bad >= k.critical)) errs.push(`${n}: needs good >= bad >= critical.`);
+      if (k?.direction === 'lower_better' && !(k.good <= k.bad && k.bad <= k.critical)) errs.push(`${n}: needs good <= bad <= critical.`);
+    });
+  }
+  return errs;
+}

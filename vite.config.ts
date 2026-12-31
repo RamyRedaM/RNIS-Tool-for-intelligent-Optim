@@ -4,9 +4,19 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+// RNIS_OFFLINE=1 builds the downloadable file. It must not contain the Google Maps loader.
+const offline = process.env.RNIS_OFFLINE === '1';
+
 export default defineConfig(() => {
   return {
     plugins: [
+      offline && {
+        name: 'offline-without-google-maps',
+        enforce: 'pre' as const,
+        resolveId(source: string) {
+          return /\/GoogleSitesMap$/.test(source) ? path.resolve(__dirname, 'src/ui/components/GoogleSitesMap.offline.tsx') : null;
+        },
+      },
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

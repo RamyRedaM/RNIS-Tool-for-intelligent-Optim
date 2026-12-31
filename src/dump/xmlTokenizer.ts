@@ -89,6 +89,7 @@ export class StreamingXmlTokenizer {
       }
 
       // Comment <!-- ... -->
+      if (!final && len - i < 4) break;
       if (buf.startsWith('<!--', i)) {
         const endC = buf.indexOf('-->', i + 4);
         if (endC === -1) {
@@ -111,6 +112,21 @@ export class StreamingXmlTokenizer {
         i = endP + 2;
         continue;
       }
+
+      // CDATA is literal text
+      if (buf.startsWith('<![CDATA[', i)) {
+        const endD = buf.indexOf(']]>', i + 9);
+        if (endD === -1) {
+          if (!final) break;
+          i = len;
+          break;
+        }
+        this.onEvent({ type: 'text', text: buf.slice(i + 9, endD), offset: this.offset + i });
+        i = endD + 3;
+        continue;
+      }
+      // Markup such as <![CDATA[ or <!DOCTYPE may be cut at a chunk boundary
+      if (!final && len - i < 9 && buf.startsWith('<!', i)) break;
 
       // DOCTYPE / DTD <!DOCTYPE ...> — ignore completely for security
       if (buf.startsWith('<!', i)) {
