@@ -23,7 +23,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
     { num: '02', title: 'Load Nokia RAML Dump', desc: 'Two-pass streaming XML/GZ/ZIP parser and Parameter Resolver.', done: project.mos.length > 0, view: 'dump' as ViewId },
     { num: '03', title: 'Correlate & Verify', desc: 'Match CSDB and live dump via MRBTS ID, CGI, and site proximity.', done: project.correlations.length > 0, view: 'correlation' as ViewId },
     { num: '04', title: 'Analyse OSS KPIs', desc: 'Recompute ratios from counters, detect degradation, classify areas.', done: project.kpiSummaries.length > 0, view: 'kpi' as ViewId },
-    { num: '05', title: 'Audit 3GPP Rules & Export', desc: 'Run LTE/NR/EN-DC/UMTS packs and export KML/KMZ or Excel.', done: project.ruleSummaries.length > 0, view: 'rules' as ViewId },
+    { num: '05', title: 'Audit 3GPP Rules & Export', desc: 'Check the 2G to 5G framework and rule packs, and export KML/KMZ or Excel.', done: project.ruleSummaries.length > 0, view: 'rules' as ViewId },
   ];
 
   return (

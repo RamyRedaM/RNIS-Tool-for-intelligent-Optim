@@ -3,6 +3,8 @@
  * Thresholds, dictionaries, band tables, synonyms and formulas live in config.
  */
 
+import { DEFAULT_CHECKPOINTS, FRAMEWORK_KPIS, type Checkpoint } from './checkpoints';
+
 export interface BandEntryLte {
   band: string;
   fDlLow: number;
@@ -52,7 +54,7 @@ export interface KpiCatalogEntry {
   numerator: string;
   denominator: string;
   vendorBinding: string;
-  unit: '%' | 'Mbps' | 'dBm' | 'ms' | 'count' | 'ratio';
+  unit: '%' | 'Mbps' | 'dBm' | 'dB' | 'ms' | 'MOS' | 'count' | 'ratio';
   direction: 'higher_better' | 'lower_better';
   good: number;
   warning: number;
@@ -112,6 +114,8 @@ export interface RnisConfig {
   synonyms: Record<string, string[]>;
   paramDictionaryNokia: ParamDictEntry[];
   kpiCatalog: KpiCatalogEntry[];
+  /** Optimization framework: bottlenecks, KPIs and levers per technology. */
+  checkpoints: Checkpoint[];
   ruleParams: {
     maxNeighborDistanceKm: number;
     indoorNeighborDistanceKm: number;
@@ -143,6 +147,7 @@ export interface RnisConfig {
     ruralIsdKm: number;
     cioSymmetryMaxDb: number;
     powerToleranceDb: number;
+    bcchReuseKm: number;
   };
   analysis: {
     /** Which source the rule audit trusts when CSDB and dump disagree. */
@@ -384,6 +389,7 @@ export const DEFAULT_KPI_CATALOG: KpiCatalogEntry[] = [
   { id: 'NR_PRB_DL', name: 'NR DL PRB Utilisation', tech: '5G', family: 'Capacity', formula: 'RRU.PrbTotDl', numerator: '', denominator: '', vendorBinding: '', unit: '%', direction: 'lower_better', good: 70, warning: 85, bad: 85, critical: 95, minSamples: 0, weight: 1, aggregation: 'mean', reference: 'TS 28.552', thresholdSource: 'engineering default, not 3GPP' },
   { id: 'UMTS_CS_DROP', name: 'UMTS CS Drop Rate', tech: '3G', family: 'Retainability', formula: '100 * DIV(RAB.CsRelAbnormal, RAB.CsRelTot)', numerator: 'RAB.CsRelAbnormal', denominator: 'RAB.CsRelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.5, warning: 1.2, bad: 1.2, critical: 3.0, minSamples: 50, weight: 2, aggregation: 'ratio_from_counters', reference: 'TS 32.405 (VERIFY)', thresholdSource: 'engineering default, not 3GPP' },
   { id: 'UMTS_PS_DROP', name: 'UMTS PS Drop Rate', tech: '3G', family: 'Retainability', formula: '100 * DIV(RAB.PsRelAbnormal, RAB.PsRelTot)', numerator: 'RAB.PsRelAbnormal', denominator: 'RAB.PsRelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.8, warning: 2.0, bad: 2.0, critical: 5.0, minSamples: 50, weight: 2, aggregation: 'ratio_from_counters', reference: 'TS 32.405 (VERIFY)', thresholdSource: 'engineering default, not 3GPP' },
+  ...FRAMEWORK_KPIS,
 ];
 
 export const DEFAULT_CONFIG: RnisConfig = {
@@ -405,6 +411,7 @@ export const DEFAULT_CONFIG: RnisConfig = {
   synonyms: DEFAULT_SYNONYMS,
   paramDictionaryNokia: DEFAULT_PARAM_DICTIONARY_NOKIA,
   kpiCatalog: DEFAULT_KPI_CATALOG,
+  checkpoints: DEFAULT_CHECKPOINTS,
   ruleParams: {
     maxNeighborDistanceKm: 5,
     indoorNeighborDistanceKm: 0.5,
@@ -436,6 +443,7 @@ export const DEFAULT_CONFIG: RnisConfig = {
     ruralIsdKm: 3,
     cioSymmetryMaxDb: 3,
     powerToleranceDb: 3,
+    bcchReuseKm: 3,
   },
   analysis: {
     logicalSource: 'dump',
@@ -481,7 +489,13 @@ export function mergeConfig(saved: unknown, base: RnisConfig = DEFAULT_CONFIG): 
   const m = merge(base, saved) as RnisConfig;
   // Dictionary fields added in later versions must be available to older projects.
   const have = new Set(m.paramDictionaryNokia.map(e => e.field));
-  return { ...m, paramDictionaryNokia: [...m.paramDictionaryNokia, ...base.paramDictionaryNokia.filter(e => !have.has(e.field))] };
+  // A file from before the checkpoints also lacks the KPIs they use. Later files keep exactly what the user left in the catalog.
+  const older = isPlain(saved) && saved.checkpoints === undefined;
+  const kpis = new Set(m.kpiCatalog.map(k => k.id));
+  return {
+    ...m, paramDictionaryNokia: [...m.paramDictionaryNokia, ...base.paramDictionaryNokia.filter(e => !have.has(e.field))],
+    kpiCatalog: older ? [...m.kpiCatalog, ...base.kpiCatalog.filter(k => !kpis.has(k.id))] : m.kpiCatalog,
+  };
 }
 
 /** Validate one settings section. Returns plain-language problems; an empty list means it can be applied. */
@@ -530,6 +544,24 @@ export function validateConfigSection(section: keyof RnisConfig, value: unknown,
       for (const f of ['good', 'bad', 'critical', 'minSamples', 'weight'] as const) if (typeof k?.[f] !== 'number' || !Number.isFinite(k[f])) errs.push(`${n}: "${f}" must be a number.`);
       if (k?.direction === 'higher_better' && !(k.good >= k.bad && k.bad >= k.critical)) errs.push(`${n}: needs good >= bad >= critical.`);
       if (k?.direction === 'lower_better' && !(k.good <= k.bad && k.bad <= k.critical)) errs.push(`${n}: needs good <= bad <= critical.`);
+    });
+  }
+  if (section === 'checkpoints') {
+    const ids = new Set<string>();
+    const pctOk = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100;
+    (value as Checkpoint[]).forEach((c, i) => {
+      const n = c?.name || c?.id || `Checkpoint ${i + 1}`;
+      if (!c?.id) errs.push(`Checkpoint ${i + 1} has no id.`);
+      if (ids.has(c?.id)) errs.push(`Duplicate checkpoint id "${c.id}".`);
+      ids.add(c?.id);
+      if (!c?.name) errs.push(`${n}: a name is needed.`);
+      if (!['2G', '3G', '4G', '5G'].includes(c?.tech)) errs.push(`${n}: tech must be 2G, 3G, 4G or 5G.`);
+      if (!['bottleneck', 'kpi', 'lever'].includes(c?.group)) errs.push(`${n}: group must be bottleneck, kpi or lever.`);
+      if (typeof c?.enabled !== 'boolean') errs.push(`${n}: enabled must be true or false.`);
+      if (typeof c?.action !== 'string') errs.push(`${n}: action must be a text.`);
+      for (const f of ['kpis', 'rules', 'links', 'son'] as const) if (!Array.isArray(c?.[f]) || c[f].some(x => typeof x !== 'string')) errs.push(`${n}: "${f}" must be a list of ids.`);
+      if (!pctOk(c?.warnPct) || !pctOk(c?.failPct)) errs.push(`${n}: the cell shares must be numbers from 0 to 100.`);
+      else if (c.warnPct > c.failPct) errs.push(`${n}: the Watch share must not exceed the Act share.`);
     });
   }
   return errs;

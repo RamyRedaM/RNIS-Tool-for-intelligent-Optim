@@ -1,3 +1,4 @@
+import { cellArea, cellCarrier, cellCode } from '../../model/cellFields';
 import React, { useMemo, useState } from 'react';
 import { MapPin, ExternalLink } from 'lucide-react';
 import { PolarDiagram } from '../components/PolarDiagram';
@@ -182,7 +183,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
               <th className="px-3 py-2 text-left font-medium">Tech / Band</th>
               <th className="px-3 py-2 text-right font-medium">Az</th>
               <th className="px-3 py-2 text-right font-medium">E/M Tilt</th>
-              <th className="px-3 py-2 text-right font-medium">PCI/PSC</th>
+              <th className="px-3 py-2 text-right font-medium">PCI/PSC/BSIC</th>
               <th className="px-3 py-2 text-right font-medium">Carrier</th>
               <th className="px-3 py-2 text-right font-medium">TAC/LAC</th>
             </tr>
@@ -194,9 +195,9 @@ export const Site360View: React.FC<Site360ViewProps> = ({
                 <td className="px-3 py-2">{c.tech} · {c.band}</td>
                 <td className="px-3 py-2 text-right">{c.isOmni ? 'OMNI' : (c.azimuthDeg === null ? 'MISSING' : `${c.azimuthDeg}°`)}</td>
                 <td className="px-3 py-2 text-right">{c.elecTiltDeg ?? '-'}° / {c.mechTiltDeg ?? '-'}°</td>
-                <td className="px-3 py-2 text-right font-mono">{c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '-'}</td>
-                <td className="px-3 py-2 text-right font-mono">{c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? '-'}</td>
-                <td className="px-3 py-2 text-right font-mono">{c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? '-'}</td>
+                <td className="px-3 py-2 text-right font-mono">{cellCode(c) ?? '-'}</td>
+                <td className="px-3 py-2 text-right font-mono">{cellCarrier(c) ?? '-'}</td>
+                <td className="px-3 py-2 text-right font-mono">{cellArea(c) ?? '-'}</td>
               </tr>
             ))}
           </tbody>

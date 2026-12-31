@@ -8,6 +8,7 @@ import type {
 } from '../model/types';
 import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../core/project';
 import { recorrelate, runAnalysis } from '../core/pipeline';
+import { FRAMEWORK_KPIS } from '../config/checkpoints';
 import { DEFAULT_ASC_POOL } from '../son/catalog';
 
 /**
@@ -560,6 +561,26 @@ export function generateDemoProject(
         kpiRawPoints.push({ ts, cellKey: c.cellKey, kpiId: 'NR_SGNB_ADD_SR', value: Number(((100 * succ) / sgnbAtt).toFixed(2)), num: succ, den: sgnbAtt, samples: sgnbAtt });
       }
     }
+  }
+
+  if (kind === 'faulty') { const g = cells.filter(c => c.gsm && (c.gsm.bcch === 10 || c.gsm.bcch === 11) && ['DXB001', 'DXB002', 'DXB003'].includes(c.siteCode)); if (g.length > 1) injectedFaults.push({ category: 'BCCH', description: 'Same and adjacent BCCH on close 2G cells', cells: g.map(c => c.cellKey), expectedRule: 'GSM-BCH-001' }); }
+  // Framework KPIs, from their own number series so that the values above stay the same
+  let s2 = 20261231;
+  const r2 = () => { s2 = (Math.imul(s2, 1103515245) + 12345) & 0x7fffffff; return s2 / 0x7fffffff; };
+  const busy2g = kind === 'faulty' ? cells.filter(c => c.tech === '2G' && c.siteCode === 'DXB003') : [];
+  const busy3g = kind === 'faulty' ? cells.filter(c => c.tech === '3G' && c.siteCode === 'DXB002') : [];
+  if (busy2g.length) injectedFaults.push({ category: 'Capacity', description: 'SDCCH congestion on one 2G site', cells: busy2g.map(c => c.cellKey) });
+  if (busy3g.length) injectedFaults.push({ category: 'Capacity', description: 'Code tree nearly full on one 3G site', cells: busy3g.map(c => c.cellKey) });
+  const hot = new Map<string, string>([...busy2g.map(c => [c.cellKey, 'GSM_SDCCH_CONG'] as const), ...busy3g.map(c => [c.cellKey, 'UMTS_CODE_UTIL'] as const)]);
+  const extra = config.kpiCatalog.filter(k => FRAMEWORK_KPIS.some(f => f.id === k.id) || k.id.startsWith('UMTS_') || k.id === 'NR_ABNORM_REL' || k.id === 'LTE_ERAB_SR').filter(k => k.id !== 'NR_SLICE_SLA'); // no slice data, to show a checkpoint without input
+  for (let d = 0; d < days; d++) for (const c of cells) for (const k of extra) {
+    if (k.tech !== c.tech) continue;
+    const bad = hot.get(c.cellKey) === k.id;
+    // Healthy values lie past the Good limit, the injected ones between Bad and Critical
+    const v = bad ? k.bad + (k.critical - k.bad) * (0.3 + 0.4 * r2()) : k.unit === '%' ? (k.direction === 'higher_better' ? 100 - (100 - k.good) * (0.2 + 0.6 * r2()) : k.good * (0.3 + 0.5 * r2())) : k.good + Math.abs(k.good - k.bad) * (0.1 + 0.6 * r2()) * (k.direction === 'higher_better' ? 1 : -1);
+    const ts = `2026-12-${String(24 + d).padStart(2, '0')}T14:00:00Z`;
+    if (k.numerator) { const den = 5000 + Math.round(r2() * 3000), num = Math.round((den * v) / 100); kpiRawPoints.push({ ts, cellKey: c.cellKey, kpiId: k.id, value: Number(((100 * num) / den).toFixed(2)), num, den, samples: den }); }
+    else kpiRawPoints.push({ ts, cellKey: c.cellKey, kpiId: k.id, value: Number(v.toFixed(2)), samples: 1 });
   }
 
   const dumps: DumpMetadata[] = [

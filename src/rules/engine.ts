@@ -93,6 +93,12 @@ export const RULE_CATALOG: RuleDefinition[] = [
   { id: 'UMTS-NBR-001', version: 1, tech: '3G', category: 'Neighbours', basis: 'S', severity: 'major', title: 'UMTS neighbour list > 32', reference: 'TS 25.331', scope: 'cell', requires: ['umts.intraNbrCount'], params: {}, kpiImpact: ['UMTS_CS_DROP'], recommendation: 'Prune neighbour list to <= 32 entries per 3GPP limit.' },
   { id: 'UMTS-FRQ-001', version: 1, tech: '3G', category: 'Frequency', basis: 'S', severity: 'critical', title: 'UMTS UARFCN and band', reference: 'TS 25.104', scope: 'cell', requires: ['umts.uarfcnDl'], params: {}, kpiImpact: ['UMTS_CS_DROP'], recommendation: 'Correct the UARFCN.' },
   { id: 'UMTS-LAC-001', version: 1, tech: '3G', category: 'Mobility', basis: 'E', severity: 'major', title: 'UMTS LAC site consistency', reference: 'Engineering Practice', scope: 'site', requires: ['umts.lac'], params: {}, kpiImpact: ['UMTS_CS_DROP'], recommendation: 'Align co-sited cells to one LAC, or confirm the boundary.' },
+
+  // GSM pack
+  { id: 'GSM-BCH-001', version: 1, tech: '2G', category: 'BCCH', basis: 'E', severity: 'major', title: 'GSM BCCH reuse too close', reference: 'Engineering Practice', scope: 'pair', requires: ['gsm.bcch', 'lat', 'lon'], params: {}, kpiImpact: ['GSM_RXQUAL', 'GSM_TCH_DROP'], recommendation: 'Give one of the cells another BCCH channel.' },
+  { id: 'GSM-BSI-001', version: 1, tech: '2G', category: 'BSIC', basis: 'D', severity: 'critical', title: 'GSM same BCCH and BSIC', reference: 'TS 23.003, 45.008', scope: 'pair', requires: ['gsm.bcch', 'gsm.bsicNcc', 'gsm.bsicBcc', 'lat', 'lon'], params: {}, kpiImpact: ['GSM_HOSR', 'GSM_TCH_DROP'], recommendation: 'Change the BCC of one of the cells.' },
+  { id: 'GSM-FRQ-001', version: 1, tech: '2G', category: 'Frequency', basis: 'S', severity: 'critical', title: 'GSM BCCH channel number range', reference: 'TS 45.005 cl. 2', scope: 'cell', requires: ['gsm.bcch'], params: {}, kpiImpact: ['GSM_CSSR'], recommendation: 'Correct the ARFCN.' },
+  { id: 'GSM-LAC-001', version: 1, tech: '2G', category: 'Mobility', basis: 'E', severity: 'major', title: 'GSM LAC site consistency', reference: 'Engineering Practice', scope: 'site', requires: ['gsm.lac'], params: {}, kpiImpact: ['GSM_SDCCH_CONG'], recommendation: 'Align co-sited cells to one LAC, or confirm the boundary.' },
 ];
 
 type Ev = RuleViolation['evidence'];
@@ -106,6 +112,9 @@ export function activeExceptionFor(ruleId: string, cells: string[], exceptions: 
 
 /** Millions of stored findings would exhaust the browser's memory. All are counted, this many per rule are kept in detail. */
 export const MAX_STORED_PER_RULE = 5000;
+
+/** Technology whose cells a rule counts. EN-DC rules count 5G cells, except the threshold check on the LTE anchor. */
+export const ruleScopeTech = (id: string, tech: RuleDefinition['tech']): '2G' | '3G' | '4G' | '5G' => (id === 'ENDC-004' ? '4G' : tech === 'ENDC' ? '5G' : tech);
 
 export const countFindings = (summaries: RuleEvaluationSummary[]): number => summaries.reduce((a, s) => a + s.violationCount, 0);
 
@@ -127,6 +136,7 @@ export function evaluateRules(
   const lte = cells.filter(c => c.tech === '4G' && c.lte);
   const nr = cells.filter(c => c.tech === '5G' && c.nr);
   const umts = cells.filter(c => c.tech === '3G' && c.umts);
+  const gsm = cells.filter(c => c.tech === '2G' && c.gsm);
 
   /** Record that a rule had the inputs it needs for these cells. */
   const ev = (id: string, ...cs: Cell[]) => {
@@ -579,10 +589,40 @@ export function evaluateRules(
   confusion('UMTS-PSC-002', umts, c => c.umts!.uarfcnDl, c => c.umts!.psc, 'PSC');
   areaCode('UMTS-LAC-001', umts, c => c.umts!.lac, 'LAC');
 
+  // ---------- GSM ----------
+  const validArfcn = (n: number) => (n >= 0 && n <= 124) || (n >= 128 && n <= 251) || (n >= 259 && n <= 293) || (n >= 306 && n <= 340) || (n >= 438 && n <= 511) || (n >= 512 && n <= 885) || (n >= 955 && n <= 1023);
+  const gsmGrid = new SpatialGridIndex<Cell>(0.03);
+  const gsmSite = new Map<string, Cell[]>();
+  for (const c of gsm) {
+    const g = c.gsm!;
+    if (!has(g.bcch)) continue;
+    ev('GSM-FRQ-001', c);
+    if (!validArfcn(g.bcch)) flag('GSM-FRQ-001', [c], 'internal', { bcch: g.bcch }, `BCCH ${g.bcch} is not a GSM channel number.`);
+    if (located(c)) gsmGrid.insert(c.lat, c.lon, c);
+    gsmSite.set(c.siteKey, [...(gsmSite.get(c.siteKey) ?? []), c]);
+  }
+  for (const a of gsm) {
+    const A = a.gsm!;
+    if (!has(A.bcch)) continue;
+    const near = new Set<Cell>(gsmSite.get(a.siteKey));
+    if (located(a)) for (const b of gsmGrid.queryRadius(a.lat, a.lon, rp.bcchReuseKm * 3000)) near.add(b);
+    for (const b of near) {
+      if (b === a) continue;
+      const B = b.gsm!, d = located(a) && located(b) ? haversineMeters(a.lat, a.lon, b.lat, b.lon) : NaN, sameSite = a.siteKey === b.siteKey;
+      const close = sameSite || d <= rp.bcchReuseKm * 1000, gap = Math.abs(A.bcch - B.bcch!);
+      if (close) { ev('GSM-BCH-001', a, b); if (gap <= 1) flag('GSM-BCH-001', [a, b], sameSite ? 'internal' : 'geometric', { bcchA: A.bcch, bcchB: B.bcch!, limitKm: rp.bcchReuseKm }, `${gap ? 'Adjacent' : 'Same'} BCCH (${A.bcch} and ${B.bcch}), ${sameSite ? 'same site' : m(d)}.`, gap ? 'minor' : undefined); }
+      if (!has(A.bsicNcc) || !has(A.bsicBcc) || !has(B.bsicNcc) || !has(B.bsicBcc)) continue;
+      ev('GSM-BSI-001', a, b);
+      if (gap === 0 && A.bsicNcc === B.bsicNcc && A.bsicBcc === B.bsicBcc) flag('GSM-BSI-001', [a, b], sameSite ? 'internal' : 'geometric', { bcch: A.bcch, bsic: `${A.bsicNcc}${A.bsicBcc}` }, `Same BCCH ${A.bcch} and BSIC ${A.bsicNcc}${A.bsicBcc}, ${sameSite ? 'same site' : m(d)}.`);
+    }
+  }
+  areaCode('GSM-LAC-001', gsm, c => c.gsm!.lac, 'LAC');
+
   // ---------- Coverage ----------
   const waived = new Map<string, number>();
   for (const v of violations) if (v.excepted) waived.set(v.ruleId, (waived.get(v.ruleId) ?? 0) + 1);
-  const scopeOf = (r: RuleDefinition) => r.tech === '4G' || r.id === 'ENDC-004' ? lte.length : r.tech === '3G' ? umts.length : nr.length;
+  const inScope = { '2G': gsm.length, '3G': umts.length, '4G': lte.length, '5G': nr.length };
+  const scopeOf = (r: RuleDefinition) => inScope[ruleScopeTech(r.id, r.tech)];
   const summaries = RULE_CATALOG.map((r): RuleEvaluationSummary => {
     const total = scopeOf(r), n = evaluated.get(r.id)?.size ?? 0, v = stored.get(r.id) ?? 0;
     const off = disabled.has(r.id);

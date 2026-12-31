@@ -5,16 +5,16 @@ import { evaluateExpression, exprFields } from '../../core/expr';
 
 interface SettingsViewProps { config: RnisConfig; onUpdateConfig: (next: RnisConfig) => void }
 
-type JsonSection = 'countryBounds' | 'kpiCatalog' | 'bands' | 'paramDictionaryNokia' | 'synonyms' | 'diagnosticPatterns' | 'viewerLimits';
+type JsonSection = 'countryBounds' | 'kpiCatalog' | 'checkpoints' | 'bands' | 'paramDictionaryNokia' | 'synonyms' | 'diagnosticPatterns' | 'viewerLimits';
 const JSON_SECTIONS: Record<JsonSection, string> = {
-  kpiCatalog: 'KPI Catalog', bands: 'Band Tables', countryBounds: 'Country Bounds', paramDictionaryNokia: 'Nokia Parameters', synonyms: 'Column Synonyms', diagnosticPatterns: 'Diagnostic Patterns', viewerLimits: 'Viewer Limits',
+  kpiCatalog: 'KPI Catalog', checkpoints: 'Checkpoints', bands: 'Band Tables', countryBounds: 'Country Bounds', paramDictionaryNokia: 'Nokia Parameters', synonyms: 'Column Synonyms', diagnosticPatterns: 'Diagnostic Patterns', viewerLimits: 'Viewer Limits',
 };
 const LABELS: Record<keyof RnisConfig['ruleParams'], [string, string]> = {
   maxNeighborDistanceKm: ['Neighbour search limit', 'km'], indoorNeighborDistanceKm: ['Indoor neighbour distance', 'km'], isdMultiplier: ['Neighbour reach', 'x site distance'], overshootTaIsdRatio: ['Overshoot limit', 'x site distance'],
   farRelationKmUrban: ['Far relation, urban', 'km'], farRelationKmRural: ['Far relation, rural', 'km'], maxRelationsLte: ['Max LTE relations', 'per cell'], maxRelationsNr: ['Max NR relations', 'per cell'], maxRelationsUmts: ['Max UMTS neighbours', 'per list'],
   tiltToleranceDeg: ['Tilt tolerance', 'deg'], azimuthDeviationEndcDeg: ['EN-DC azimuth deviation', 'deg'], a3EffectiveMinDb: ['A3 margin, minimum', 'dB'], a3EffectiveMaxDb: ['A3 margin, maximum', 'dB'], b1MinDbm: ['B1-NR, minimum', 'dBm'], b1MaxDbm: ['B1-NR, maximum', 'dBm'],
   prachGuardSamples: ['PRACH guard', 'samples'], prachDelaySpreadUs: ['PRACH delay spread', 'us'], clusterMinSites: ['Area: minimum sites', 'sites'], clusterDegradedShare: ['Area: degraded share', '0 to 1'], layerWideShare: ['Layer-wide share', '0 to 1'], layerWideMinClusters: ['Layer-wide: separate groups', 'groups'],
-  relativeDropPct: ['Relative drop', 'points'], robustZThreshold: ['Statistical threshold', 'robust z'], persistenceMinN: ['Chronic: bad days', 'days'], persistenceWindowM: ['Chronic: window', 'days'], mod3MaxDistanceKm: ['Mod 3 check distance', 'km'], missingNeighborMaxDistanceKm: ['Missing neighbour distance', 'km'], ruralIsdKm: ['Rural from site distance', 'km'], cioSymmetryMaxDb: ['Offset symmetry limit', 'dB'], powerToleranceDb: ['Sector power tolerance', 'dB'],
+  relativeDropPct: ['Relative drop', 'points'], robustZThreshold: ['Statistical threshold', 'robust z'], persistenceMinN: ['Chronic: bad days', 'days'], persistenceWindowM: ['Chronic: window', 'days'], mod3MaxDistanceKm: ['Mod 3 check distance', 'km'], missingNeighborMaxDistanceKm: ['Missing neighbour distance', 'km'], ruralIsdKm: ['Rural from site distance', 'km'], cioSymmetryMaxDb: ['Offset symmetry limit', 'dB'], powerToleranceDb: ['Sector power tolerance', 'dB'], bcchReuseKm: ['BCCH reuse distance', 'km'],
 };
 const box = 'h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900';
 

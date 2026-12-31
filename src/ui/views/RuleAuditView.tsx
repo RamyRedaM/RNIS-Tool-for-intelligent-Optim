@@ -3,7 +3,8 @@ import { Play, ShieldCheck } from 'lucide-react';
 import type { RnisConfig } from '../../config/defaults';
 import { countFindings, MAX_STORED_PER_RULE } from '../../rules/engine';
 import { Pager, usePages } from '../components/Pager';
-import type { ProjectState, RuleBasis } from '../../model/types';
+import { CheckpointsPanel } from '../components/CheckpointsPanel';
+import type { CheckpointReview, ProjectState, RuleBasis } from '../../model/types';
 
 interface RuleAuditViewProps {
   project: ProjectState;
@@ -13,10 +14,14 @@ interface RuleAuditViewProps {
   onRemoveException: (vioId: string) => void;
   config: RnisConfig;
   onUpdateConfig: (next: RnisConfig) => void;
+  onReviewCheckpoint: (id: string, review: CheckpointReview | null) => void;
+  onSelectCell: (cellKey: string) => void;
+  onOpenKpi: (kpiId: string) => void;
+  onOpenSon: () => void;
 }
 
-export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRules, onSelectViolation, onAddException, onRemoveException, config, onUpdateConfig }) => {
-  const [tab, setTab] = useState<'findings' | 'coverage' | 'kpi_link'>('findings');
+export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRules, onSelectViolation, onAddException, onRemoveException, config, onUpdateConfig, onReviewCheckpoint, onSelectCell, onOpenKpi, onOpenSon }) => {
+  const [tab, setTab] = useState<'checkpoints' | 'findings' | 'coverage' | 'kpi_link'>('checkpoints');
   const [basisFilter, setBasisFilter] = useState<RuleBasis | 'ALL'>('ALL');
   const [techFilter, setTechFilter] = useState<string>('ALL');
   const [sevFilter, setSevFilter] = useState<string>('ALL');
@@ -42,8 +47,8 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
     <div className="p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">3GPP Planning Rule Audit</h1>
-          <p className="text-xs text-slate-500">Basis: S = 3GPP limit, D = derived from 3GPP, E = engineering practice, O = operator policy. A rule without its inputs shows NOT_EVALUATED, never PASS.</p>
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Rule Audit and Optimization Checkpoints</h1>
+          {tab !== 'checkpoints' && <p className="text-xs text-slate-500">Basis: S = 3GPP limit, D = derived from 3GPP, E = engineering practice, O = operator policy. A rule without its inputs shows NOT_EVALUATED, never PASS.</p>}
         </div>
         <button onClick={onRunRules} className="h-8 px-3 text-xs font-medium bg-[var(--rnis-accent)] text-white rounded flex items-center gap-1.5">
           <Play className="w-3.5 h-3.5" /> Recalculate
@@ -52,6 +57,7 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded text-xs">
+          <button onClick={() => setTab('checkpoints')} className={`px-3 py-1 rounded ${tab === 'checkpoints' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>Optimization Framework</button>
           <button onClick={() => setTab('findings')} className={`px-3 py-1 rounded ${tab === 'findings' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>Findings ({activeCount})</button>
           <button onClick={() => setTab('coverage')} className={`px-3 py-1 rounded ${tab === 'coverage' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>Rule Coverage ({project.ruleSummaries.length})</button>
           <button onClick={() => setTab('kpi_link')} className={`px-3 py-1 rounded ${tab === 'kpi_link' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>KPI Link / Lift ({project.ruleKpiLinks.length})</button>
@@ -65,7 +71,7 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
               <option value="ALL">All Severities</option><option value="critical">Critical</option><option value="major">Major</option><option value="minor">Minor</option><option value="info">Info</option>
             </select>
             <select aria-label="Technology pack" value={techFilter} onChange={e => setTechFilter(e.target.value)} className="h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900">
-              <option value="ALL">All Packs</option><option value="4G">4G LTE</option><option value="5G">5G NR</option><option value="ENDC">EN-DC</option><option value="3G">3G UMTS</option>
+              <option value="ALL">All Packs</option><option value="4G">4G LTE</option><option value="5G">5G NR</option><option value="ENDC">EN-DC</option><option value="3G">3G UMTS</option><option value="2G">2G GSM</option>
             </select>
             <select value={basisFilter} onChange={e => setBasisFilter(e.target.value as RuleBasis | 'ALL')} className="h-8 px-2 border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900">
               <option value="ALL">All Bases</option><option value="S">S (Standard)</option><option value="D">D (Derived)</option><option value="E">E (Practice)</option><option value="O">O (Policy)</option>
@@ -74,6 +80,8 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
         )}
       </div>
 
+      {tab === 'checkpoints' && project.resultsStale && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">Data or settings changed. KPI limits already use the new values. Press Recalculate to refresh rule findings and new imports.</div>}
+      {tab === 'checkpoints' && <CheckpointsPanel project={project} config={config} onUpdateConfig={onUpdateConfig} onReview={onReviewCheckpoint} onSelectCell={onSelectCell} onOpenKpi={onOpenKpi} onOpenSon={onOpenSon} />}
       {tab === 'findings' && notListed.length > 0 && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">All findings are counted, but only the first {MAX_STORED_PER_RULE.toLocaleString()} per rule are listed. This applies to {notListed.map(s => s.ruleId).join(', ')}.</div>}
       {tab === 'findings' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-x-auto">

@@ -8,7 +8,7 @@ import { isEncryptedProjectBytes, RNIS_APP_VERSION, RNIS_SCHEMA_VERSION, unpackP
 import { clearAutosave, loadAutosave, saveAutosave } from './core/storage';
 import { JobCancelled, runCommand } from './core/workerClient';
 import { saveBytesFile, uid } from './core/security';
-import type { GeoJSONFeature, JobRecord, ProjectState } from './model/types';
+import type { CheckpointReview, GeoJSONFeature, JobRecord, ProjectState } from './model/types';
 import { TopBar } from './ui/components/TopBar';
 import { Sidebar } from './ui/components/Sidebar';
 import { RightPanel } from './ui/components/RightPanel';
@@ -314,6 +314,14 @@ export default function App() {
     showToast(`Loaded GeoJSON overlay: ${name} (${features.length} features).`);
   }, [showToast]);
 
+  const handleReviewCheckpoint = useCallback((id: string, review: CheckpointReview | null) => {
+    setProject((prev) => {
+      const next = { ...prev.checkpointReviews };
+      if (review) next[id] = review; else delete next[id];
+      return { ...prev, checkpointReviews: next, isDirty: true };
+    });
+  }, []);
+
   const handleUpdateConfig = useCallback((next: RnisConfig) => {
     setConfig(next);
     setProject((prev) => ({
@@ -547,6 +555,7 @@ export default function App() {
               config={config}
               selectedKpiId={filters.kpiId}
               filters={filters}
+              onOpenCheckpoints={() => setActiveView('rules')}
               onSelectKpiId={(id) => setFilters((f) => ({ ...f, kpiId: id }))}
               onSelectCell={handleSelectCell}
             />
@@ -568,6 +577,10 @@ export default function App() {
               onSelectViolation={handleSelectViolation}
               onAddException={handleAddException}
               onRemoveException={handleRemoveException}
+              onReviewCheckpoint={handleReviewCheckpoint}
+              onSelectCell={handleSelectCell}
+              onOpenKpi={(id) => { setFilters((f) => ({ ...f, kpiId: id })); setActiveView('kpi'); }}
+              onOpenSon={() => setActiveView('son')}
             />
           )}
           {activeView === 'son' && (

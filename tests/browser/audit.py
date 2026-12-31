@@ -58,7 +58,7 @@ with sync_playwright() as p:
     check('KPI period changes the results', text(pg) != before); pg.get_by_label('KPI period').select_option('0'); idle(pg)
     nav(pg, 'Rule Audit'); pg.get_by_role('button', name=re.compile('Rule Coverage')).click(); t = text(pg)
     over = [m for m in re.findall(r'([\d,]+) / ([\d,]+)', t) if int(m[0].replace(',', '')) > int(m[1].replace(',', ''))]
-    check('Rule coverage never exceeds 100%', not over and '70' in t, over); shot(pg, 'coverage')
+    check('Rule coverage never exceeds 100%', not over and '74' in t, over); shot(pg, 'coverage')
     # save, reload, compare
     ref = side(pg)
     pg.evaluate('delete window.showSaveFilePicker')
@@ -92,6 +92,7 @@ with sync_playwright() as p:
     pg.fill('#global-search', ''); nav(pg, 'Inventory'); pg.get_by_role('button', name='Next').click(); pg.fill('#global-search', 'DXB01'); pg.wait_for_timeout(200)
     check('Filtering from page 2 goes back to page 1', 'Page 1 of' in text(pg) and pg.locator('tbody tr').count() > 0)
     pg.fill('#global-search', ''); pg.get_by_label('Technology filter').select_option('5G'); check('Technology filter', '144 matching cells' in text(pg), text(pg)[:200])
+    pg.get_by_label('Technology filter').select_option('2G'); check('Inventory shows BSIC, BCCH and LAC of 2G cells', re.search(r'DXB001_G09_S2 2G GSM900 120° \d\d \S* ?\d+ 2001', text(pg)), text(pg)[:500]); pg.get_by_label('Technology filter').select_option('5G')
     for h in ['Site', 'Cell Name', 'Tech', 'Band', 'Azimuth', 'PCI / PSC']:
         btn = pg.locator('thead button').filter(has_text=h).first; a = pg.inner_text('tbody'); btn.click(); c = pg.inner_text('tbody'); btn.click(); d = pg.inner_text('tbody')
         check(f'Sort by {h}', h in ('Tech', 'Band') or len({a, c, d}) > 1)
@@ -99,7 +100,23 @@ with sync_playwright() as p:
     f = download(pg, lambda: pg.get_by_role('button', name=re.compile('Excel')).click()); import openpyxl; check('Inventory Excel opens in another program', openpyxl.load_workbook(f).active.max_row == 145)
     pg.get_by_label('Technology filter').select_option('ALL')
     # rules
-    nav(pg, 'Rule Audit'); n0 = count(pg, 'Rule Audit')
+    nav(pg, 'Rule Audit'); body = text(pg); check('Optimization framework is the first tab', all(x in body for x in ['2G GSM/EDGE', '3G UMTS/HSPA', '4G LTE/LTE-A', '5G NR NSA and SA', 'Primary bottlenecks', 'Core KPIs', 'High-leverage levers']) and pg.locator('[data-testid^=cp-]').count() == 64, body[:400]); shot(pg, 'checkpoints')
+    row = lambda i: pg.get_by_test_id(f'cp-{i}').inner_text()
+    check('Injected 2G congestion is flagged', 'Act' in row('2G-K2') and 'Use now' in row('2G-L3'), row('2G-K2')); check('Missing data is not shown as good', 'No data' in row('5G-B4')); check('No broken text', not re.search(r'undefined|NaN|Infinity|null', body))
+    pg.get_by_role('button', name='SDCCH congestion', exact=True).click(); pg.get_by_role('button', name='DXB003_G09_S1').first.click(); shot(pg, 'checkpoint_open')
+    pg.get_by_role('button', name='Edit thresholds').click(); shot(pg, 'checkpoint_edit')
+    f = pg.get_by_label('GSM SDCCH Congestion bad').first; f.fill('0.1'); pg.get_by_role('button', name='Save thresholds').click(); check('Wrong limit order is refused', 'GSM SDCCH Congestion' in pg.locator('main [role=alert]').inner_text())
+    f.fill('2.95'); pg.get_by_label('SDCCH congestion Act share').fill('50'); pg.get_by_label('SDCCH congestion Watch share').fill('50'); pg.get_by_role('button', name='Save thresholds').click(); pg.wait_for_timeout(200)
+    check('Edited threshold counts at once', 'Act' not in row('2G-K2').split('\n')[0] and '2.95%' in row('2G-K2'), row('2G-K2'))
+    pg.get_by_role('button', name='Edit thresholds').click(); pg.get_by_role('button', name='Add checkpoint').click(); pg.get_by_label('New checkpoint name').fill('My availability check'); pg.get_by_label('New checkpoint data').select_option('kpi:LTE_AVAIL'); pg.get_by_role('button', name='Add', exact=True).click(); pg.get_by_role('button', name='Save thresholds').click(); pg.wait_for_timeout(200)
+    check('Own checkpoint is added', 'My availability check' in row('4G-U1') and 'No data' in row('4G-U1'))
+    pg.get_by_role('button', name='Edit thresholds').click(); pg.get_by_role('button', name='Restore defaults').click(); pg.get_by_label('Delete My availability check').click(); pg.get_by_role('button', name='Save thresholds').click(); pg.wait_for_timeout(200)
+    check('Defaults can be restored', 'Act' in row('2G-K2').split('\n')[0] and pg.locator('[data-testid^=cp-]').count() == 64, row('2G-K2'))
+    pg.get_by_role('button', name='Legacy footprint cost').click(); pg.get_by_label('Review of Legacy footprint cost').select_option('done'); pg.wait_for_timeout(100); check('Manual checkpoint can be closed', 'Done' in row('2G-B3'), row('2G-B3'))
+    pg.get_by_role('button', name=re.compile('^3G UMTS')).click(); check('Technology tile filters the list', pg.locator('[data-testid^=cp-]').count() == 14); pg.get_by_role('button', name=re.compile('^3G UMTS')).click()
+    f = download(pg, lambda: pg.get_by_role('button', name='Export CSV').click()); check('Checkpoint CSV', len(open(f, encoding='utf-8-sig').read().strip().split('\n')) == 65)
+    pg.locator('header').get_by_role('button', name='Recalculate').click(); idle(pg)
+    pg.get_by_role('button', name=re.compile(r'^Findings')).click(); n0 = count(pg, 'Rule Audit')
     for lab, val in [('Severity', 'critical'), ('Technology pack', '5G'), ('Rule', 'LTE-TAC-001')]:
         a = text(pg); pg.get_by_label(lab, exact=True).select_option(val); check(f'Rule filter: {lab}', text(pg) != a); pg.get_by_label(lab, exact=True).select_option('ALL')
     pg.get_by_role('button', name='Accept').first.click(); pg.get_by_label('Reason').fill('Test reason'); pg.get_by_role('button', name='Save', exact=True).last.click(); pg.wait_for_timeout(150)
@@ -150,7 +167,7 @@ with sync_playwright() as p:
     import xml.dom.minidom; xml.dom.minidom.parseString(kml); check('KML is well-formed', True)
     pg.get_by_label(re.compile('Only the selected problem area')).uncheck(); a = pg.get_by_label('KPI', exact=True); a.select_option('LTE_RRC_SR')
     f = download(pg, lambda: pg.get_by_role('button', name='Export KML').click()); check('KML follows the chosen KPI', 'worst cells (LTE RRC' in open(f, encoding='utf-8').read(), f)
-    f = download(pg, lambda: pg.get_by_role('button', name=re.compile('Excel Audit')).click()); wb = openpyxl.load_workbook(f); check('Excel report opens with 9 sheets', len(wb.sheetnames) == 9 and wb['Rule Violations'].max_row > 20, wb.sheetnames)
+    f = download(pg, lambda: pg.get_by_role('button', name=re.compile('Excel Audit')).click()); wb = openpyxl.load_workbook(f); check('Excel report opens with 10 sheets', len(wb.sheetnames) == 10 and wb['Optimization Checkpoints'].max_row == 65 and wb['Rule Violations'].max_row > 20, wb.sheetnames)
     f = download(pg, lambda: pg.get_by_role('button', name='Worst Cells CSV').click()); check('Worst cells CSV', 'DXB' in open(f).read())
     f = download(pg, lambda: pg.get_by_role('button', name='Anonymised CSDB CSV').click()); check('Anonymised file has no site code', 'DXB' not in open(f).read())
     pg.get_by_placeholder('Optional password').fill('secret'); f = download(pg, lambda: pg.get_by_role('button', name='Save .rnisproj').click()); idle(pg); check('Encrypted project', open(f, 'rb').read(8) == b'RNISENC1')
@@ -183,7 +200,7 @@ with sync_playwright() as p:
     # settings
     nav(pg, 'Settings'); pg.get_by_role('button', name='Rule Parameters').click(); pg.get_by_label('isdMultiplier').fill('abc'); pg.get_by_role('button', name='Apply Changes').click(); check('Invalid setting is refused', 'Neighbour reach' in text(pg) and 'must be a number' in text(pg)); shot(pg, 'settings')
     pg.get_by_label('isdMultiplier').fill('0.5'); pg.get_by_role('button', name='Apply Changes').click(); pg.wait_for_timeout(100); check('Changed setting asks for recalculation', pg.locator('header').get_by_role('button', name='Recalculate').count() == 1)
-    for s in ['General', 'KPI Catalog', 'Band Tables', 'Country Bounds', 'Nokia Parameters', 'Column Synonyms', 'Diagnostic Patterns', 'Viewer Limits']:
+    for s in ['General', 'KPI Catalog', 'Checkpoints', 'Band Tables', 'Country Bounds', 'Nokia Parameters', 'Column Synonyms', 'Diagnostic Patterns', 'Viewer Limits']:
         pg.get_by_role('button', name=s, exact=True).click(); pg.get_by_role('button', name='Apply Changes').click(); pg.wait_for_timeout(60); check(f'Settings section {s} applies', 'Saved.' in text(pg), text(pg)[-400:])
     pg.get_by_label('Formula', exact=True).fill('100 * DIV(a, b)'); pg.get_by_label('Value of a').fill('1'); pg.get_by_label('Value of b').fill('4'); check('Formula tester', '25' in pg.inner_text('[data-testid=expr-out]'))
     pg.get_by_label(re.compile('Switch to dark')).click(); nav(pg, 'Home'); shot(pg, 'home_dark'); check('Dark theme', pg.evaluate("document.documentElement.classList.contains('dark')"))

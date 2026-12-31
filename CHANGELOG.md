@@ -9,6 +9,29 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.4.0] - 2026-12-31
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.4.0.html`
+
+### Added
+- **Optimization Framework** in Rule Audit: 64 default checkpoints for 2G, 3G, 4G and 5G, with bottlenecks, core KPIs and levers.
+- Thresholds, names, next steps and cell shares can be edited on the screen. Own checkpoints can be added, and defaults restored.
+- Manual checkpoints with review state and note, saved with the project.
+- 36 KPIs, including the first set for 2G. The new 3G, 4G and 5G KPIs have weight 0 in the Worst Cell Score.
+- 4 GSM rules: BCCH reuse, same BCCH and BSIC, channel range, LAC consistency. New rule parameter for the BCCH reuse distance.
+- Checkpoints in the Excel report and as CSV.
+- README: step-by-step guide with 18 pictures, and `tests/browser/screenshots.py` to refresh them.
+
+### Fixed
+- Inventory, Site 360 and the side panel showed no BSIC, BCCH or LAC for 2G cells.
+
+### Changed
+- Rule Audit opens on the Optimization Framework instead of the findings.
+- Older projects get the new checkpoints and KPIs when opened. Their own thresholds stay.
+- The demo networks contain data for the new KPIs and three more injected faults.
+
+---
+
 ## [v2.3.0] - 2026-12-31
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.3.0.html`

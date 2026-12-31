@@ -1,3 +1,4 @@
+import { cellArea, cellCarrier, cellCode } from '../../model/cellFields';
 import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { downloadBlob, escapeCsvCell } from '../../core/security';
@@ -23,11 +24,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
     const list = project.cells.filter((c) => {
       if (filters.tech !== 'ALL' && c.tech !== filters.tech) return false;
       if (!q) return true;
-      const pci = String(c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '');
+      const pci = String(cellCode(c) ?? '');
       return c.cellName.toLowerCase().includes(q) || c.siteCode.toLowerCase().includes(q) || (c.mrbtsId || c.wbtsId || '').includes(q) || pci === q;
     });
     list.sort((a, b) => {
-      const getV = (c: Cell) => sortField === 'pci' ? (c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? -1) : (c[sortField] ?? '');
+      const getV = (c: Cell) => sortField === 'pci' ? (Number(cellCode(c) ?? -1)) : (c[sortField] ?? '');
       const va = getV(a), vb = getV(b);
       if ((va === '' || va === -1) !== (vb === '' || vb === -1)) return va === '' || va === -1 ? 1 : -1; // empty values last
       if (typeof va === 'number' && typeof vb === 'number') return sortAsc ? va - vb : vb - va;
@@ -45,15 +46,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
   };
 
   const exportCsv = () => {
-    const headers = ['Site', 'MRBTS/WBTS', 'Cell Name', 'Tech', 'Band', 'LCR', 'Azimuth', 'E-Tilt', 'M-Tilt', 'PCI/PSC', 'Carrier', 'TAC/LAC', 'State'];
+    const headers = ['Site', 'MRBTS/WBTS', 'Cell Name', 'Tech', 'Band', 'LCR', 'Azimuth', 'E-Tilt', 'M-Tilt', 'PCI/PSC/BSIC', 'Carrier', 'TAC/LAC', 'State'];
     const lines = [headers.join(',')];
     for (const c of filtered) {
       lines.push([
         c.siteCode, c.mrbtsId || c.wbtsId || '', c.cellName, c.tech, c.band, c.localCellId,
         c.isOmni ? 'OMNI' : (c.azimuthDeg ?? ''), c.elecTiltDeg ?? '', c.mechTiltDeg ?? '',
-        c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '',
-        c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? '',
-        c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? '',
+        cellCode(c) ?? '',
+        cellCarrier(c) ?? '',
+        cellArea(c) ?? '',
         c.adminState,
       ].map(escapeCsvCell).join(','));
     }
@@ -63,13 +64,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
   const exportExcel = () => {
     const bytes = writeXlsxBytes([{
       name: 'Inventory',
-      headers: ['Site', 'MRBTS/WBTS', 'Cell Name', 'Tech', 'Band', 'LCR', 'Azimuth', 'E-Tilt', 'M-Tilt', 'PCI/PSC', 'Carrier', 'TAC/LAC', 'Lat', 'Lon', 'State'],
+      headers: ['Site', 'MRBTS/WBTS', 'Cell Name', 'Tech', 'Band', 'LCR', 'Azimuth', 'E-Tilt', 'M-Tilt', 'PCI/PSC/BSIC', 'Carrier', 'TAC/LAC', 'Lat', 'Lon', 'State'],
       rows: filtered.map(c => [
         c.siteCode, c.mrbtsId || c.wbtsId || '', c.cellName, c.tech, c.band, c.localCellId,
         c.isOmni ? 'OMNI' : c.azimuthDeg, c.elecTiltDeg, c.mechTiltDeg,
-        c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? null,
-        c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? null,
-        c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? '',
+        cellCode(c) ?? null,
+        cellCarrier(c) ?? null,
+        cellArea(c) ?? '',
         c.lat, c.lon, c.adminState,
       ]),
     }]);
@@ -107,7 +108,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
                 <tr>
                   {[
                     ['siteCode', 'Site'], ['cellName', 'Cell Name'], ['tech', 'Tech'], ['band', 'Band'],
-                    ['azimuthDeg', 'Azimuth'], ['pci', 'PCI / PSC'],
+                    ['azimuthDeg', 'Azimuth'], ['pci', 'PCI / PSC / BSIC'],
                   ].map(([k, lbl]) => (
                     <th key={k} className="px-3 py-2 text-left font-medium">
                       <button onClick={() => toggleSort(k as typeof sortField)} className="hover:text-slate-900 dark:hover:text-slate-100">
@@ -140,10 +141,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
                       <td className={`px-3 py-2 ${azMissing ? 'text-amber-600 dark:text-amber-400 font-medium' : ''}`}>
                         {c.isOmni ? 'OMNI' : (azMissing ? 'MISSING' : `${c.azimuthDeg}°`)}
                       </td>
-                      <td className="px-3 py-2 font-mono">{c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '-'}</td>
+                      <td className="px-3 py-2 font-mono">{cellCode(c) ?? '-'}</td>
                       <td className="px-3 py-2 font-mono text-slate-500">{c.mrbtsId || c.wbtsId || '-'}</td>
-                      <td className="px-3 py-2 text-right font-mono">{c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? '-'}</td>
-                      <td className="px-3 py-2 text-right font-mono">{c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? '-'}</td>
+                      <td className="px-3 py-2 text-right font-mono">{cellCarrier(c) ?? '-'}</td>
+                      <td className="px-3 py-2 text-right font-mono">{cellArea(c) ?? '-'}</td>
                       <td className="px-3 py-2 text-right">{c.elecTiltDeg ?? '-'}° / {c.mechTiltDeg ?? '-'}°</td>
                       <td className="px-3 py-2 text-slate-500">{c.adminState}</td>
                       <td className="px-3 py-2 text-slate-500">{c.source === 'both' ? 'CSDB + dump' : c.source === 'dump' ? 'Dump only' : 'CSDB'}</td>

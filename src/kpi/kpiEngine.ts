@@ -293,6 +293,7 @@ export function analyzeKpis(
     let worstPersist: WorstCellScore['persistence'] = 'healthy';
 
     for (const kpi of techKpis) {
+      if (kpi.weight <= 0) continue; // shown, but not part of the score
       const s = summaryLookup.get(`${cell.cellKey}|${kpi.id}`);
       if (!s || s.value === null || s.status === 'no_data' || s.status === 'low_samples') continue;
       availWeight += kpi.weight;
