@@ -5,6 +5,7 @@ import { writeXlsxBytes } from '../../export/xlsxWriter';
 import { anonymiseInventory } from '../../export/anonymiser';
 import { RNIS_APP_VERSION } from '../../core/project';
 import { describePeriod } from '../../kpi/kpiEngine';
+import { CHECKPOINT_HEADERS, checkpointRows, evaluateCheckpoints } from '../../checkpoints/evaluate';
 import { countFindings, MAX_STORED_PER_RULE } from '../../rules/engine';
 import type { RunJob } from './ImportWizardView';
 import { downloadBlob, escapeCsvCell } from '../../core/security';
@@ -119,6 +120,11 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
         rows: project.correlations.map(c => [c.bucket, c.siteCode, c.mrbtsId || '', c.csdbCellName || '', c.dumpCellName || '', c.note || c.diffs.map(d => `${d.field}: ${d.csdbValue} vs ${d.dumpValue}${d.resolution ? ` (${d.resolution})` : ''}`).join('; ')]),
       },
       {
+        name: 'Optimization Checkpoints',
+        headers: CHECKPOINT_HEADERS,
+        rows: checkpointRows(evaluateCheckpoints(project, config), config),
+      },
+      {
         name: 'KPI Results',
         headers: ['Cell', 'KPI', 'Value', 'Samples', 'Failures', 'Status', 'Degraded', 'Detected By', 'Persistence', 'Baseline'],
         rows: project.kpiSummaries.map(k => [nameByKey.get(k.cellKey) ?? k.cellKey, k.kpiId, k.value, k.samples, k.failures, k.status, k.degraded ? 'Yes' : 'No', k.detectorHits.join(', '), k.persistence, k.baseline]),
@@ -136,7 +142,7 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
     ]);
     const copy = new Uint8Array(bytes.byteLength); copy.set(bytes);
     downloadBlob(new Blob([copy], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${fileBase}_Report.xlsx`);
-    setStatus(`Exported ${fileBase}_Report.xlsx with 9 sheets.`);
+    setStatus(`Exported ${fileBase}_Report.xlsx with 10 sheets.`);
     onLog('EXPORT_XLSX', 'Exported multi-sheet Excel Audit Report.');
   };
 

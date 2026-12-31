@@ -12,10 +12,11 @@ interface KpiAnalyticsViewProps {
   selectedKpiId: string;
   onSelectKpiId: (id: string) => void;
   onSelectCell: (cellKey: string) => void;
+  onOpenCheckpoints: () => void;
   filters: AppFilters;
 }
 
-export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, config, selectedKpiId, onSelectKpiId, onSelectCell, filters }) => {
+export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, config, selectedKpiId, onSelectKpiId, onSelectCell, onOpenCheckpoints, filters }) => {
   const [persistFilter, setPersistFilter] = useState<'ALL' | 'chronic' | 'new' | 'intermittent' | 'recovered'>('ALL');
   const activeKpi = config.kpiCatalog.find(k => k.id === selectedKpiId) || config.kpiCatalog[0];
 
@@ -72,6 +73,7 @@ export const KpiAnalyticsView: React.FC<KpiAnalyticsViewProps> = ({ project, con
           <p className="text-xs text-slate-500">Period: {describePeriod(project.kpiRawPoints, config.analysis.periodDays, config.defaultTimeZone)}. Ratios come from summed counters where counters are loaded. Thresholds are engineering defaults, not 3GPP limits.</p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={onOpenCheckpoints} className="h-8 px-3 text-xs border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-900">Optimization checkpoints</button>
           <label htmlFor="kpi-select" className="text-xs text-slate-500">KPI:</label>
           <select
             id="kpi-select"

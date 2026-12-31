@@ -757,6 +757,12 @@ export interface ParamMappingEntry {
   plausible: boolean;
 }
 
+export interface CheckpointReview {
+  state: 'open' | 'done' | 'na';
+  note: string;
+  updated: string;
+}
+
 export interface ProjectState {
   schemaVersion: number;
   appVersion: string;
@@ -783,6 +789,8 @@ export interface ProjectState {
   ruleSummaries: RuleEvaluationSummary[];
   ruleKpiLinks: RuleKpiLink[];
   ruleExceptions: RuleException[];
+  /** Review state and note per optimization checkpoint. */
+  checkpointReviews?: Record<string, CheckpointReview>;
   paramResolver: ParamMappingEntry[];
   sources: SourceImportRecord[];
   templates: ImportTemplate[];

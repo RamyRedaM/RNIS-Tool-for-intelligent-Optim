@@ -174,6 +174,7 @@ const SENS: Record<keyof RnisConfig['ruleParams'], [number, ((p: ProjectState) =
   prachGuardSamples: [44], prachDelaySpreadUs: [35], clusterMinSites: [7], clusterDegradedShare: [1.01], layerWideShare: [0.01], layerWideMinClusters: [99, undefined], relativeDropPct: [0.01, p => { p.kpiRawPoints = p.kpiRawPoints.map(x => (x.kpiId === 'LTE_HOSR' && x.ts.startsWith('2026-12-30') ? { ...x, num: x.den! * 0.965 } : x)); }], robustZThreshold: [60, p => { p.kpiRawPoints = p.kpiRawPoints.map(x => (x.kpiId === 'LTE_HOSR' && x.ts.startsWith('2026-12-30') ? { ...x, num: x.den! * 0.965 } : x)); }], persistenceMinN: [6], persistenceWindowM: [2],
   mod3MaxDistanceKm: [9, p => { p.cells.forEach((c, i) => { if (c.lte) c.lte.pci = (i * 7) % 504; }); }], missingNeighborMaxDistanceKm: [4], ruralIsdKm: [0.5, p => { p.relations.push({ ...p.relations.find(r => r.type === 'LNREL')!, id: 'far', srcCellKey: p.cells[3].cellKey, tgtCellKey: p.cells.filter(c => c.band === p.cells[3].band)[130].cellKey, externalPci: null }); }],
   cioSymmetryMaxDb: [9, p => { p.relations.forEach(r => { if (r.type === 'LNREL') r.cioDb = 2; }); }], powerToleranceDb: [0, p => { p.cells.forEach((c, i) => { if (c.lte) c.lte.pMaxDbm = 43 + (i % 2); }); }],
+  bcchReuseKm: [0.1],
 };
 const noDump = (p: ProjectState) => { p.mos = []; p.correlations = []; for (const c of p.cells) delete c.dumpLogical; };
 for (const [k, [value, prep]] of Object.entries(SENS) as [keyof typeof SENS, typeof SENS[keyof typeof SENS]][]) {
@@ -207,7 +208,7 @@ test('Settings validation rejects bad input and older files are completed', () =
   assert.ok(validateConfigSection('ruleParams', { ...C.ruleParams, clusterDegradedShare: 5 }).length);
   assert.ok(validateConfigSection('countryBounds', { ...C.countryBounds, latMin: 40, latMax: 30 }).length);
   assert.ok(validateConfigSection('kpiCatalog', [{ id: 'x' }]).length);
-  for (const s of ['ruleParams', 'analysis', 'countryBounds', 'kpiCatalog', 'bands', 'synonyms', 'paramDictionaryNokia', 'diagnosticPatterns', 'viewerLimits', 'ui'] as const) assert.deepEqual(validateConfigSection(s, C[s]), [], s);
+  for (const s of ['ruleParams', 'analysis', 'countryBounds', 'kpiCatalog', 'bands', 'synonyms', 'paramDictionaryNokia', 'diagnosticPatterns', 'viewerLimits', 'ui', 'checkpoints'] as const) assert.deepEqual(validateConfigSection(s, C[s]), [], s);
   const old = mergeConfig({ ruleParams: { isdMultiplier: 9 } });
   assert.equal(old.ruleParams.isdMultiplier, 9); assert.equal(old.ruleParams.mod3MaxDistanceKm, C.ruleParams.mod3MaxDistanceKm);
 });

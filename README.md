@@ -2,17 +2,17 @@
 
 # RF Network Intelligence Studio (RNIS)
 
-**Current Reference Version: `v2.3.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
+**Current Reference Version: `v2.4.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.3.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.4.0)](./releases/RNIS-offline.html)
 
 *Single-file, zero-install desktop browser app · Works completely offline · Download and double-click to launch*
 
-<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) · [View Changelog](./CHANGELOG.md)</sub>
+<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) · [View Changelog](./CHANGELOG.md)</sub>
 
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.3.0-0071E3?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.4.0-0071E3?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-1D1D1F?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
@@ -75,7 +75,7 @@ Open `http://localhost:3000` in your browser.
 | **Correlation & Diff Resolver** | Matches CSDB against live RAML dumps by MRBTS ID, CGI, and proximity; lets engineers accept dump values, keep CSDB, or flag diffs. |
 | **OSS KPI Analytics** | Calculates KPI ratios from summed counters when counters are loaded, detects degradation, and ranks worst cells. |
 | **Spatial Problem Areas** | Convex-hull clustering that separates true multi-site RF **Areas** from isolated single-site faults or layer-wide issues. |
-| **3GPP Rule Audit Packs** | 70 rules. Evaluates LTE, 5G NR, EN-DC, and UMTS checks (PCI/PSC clashes, mod-3, missing/one-way relations, stale external PCI, off-raster GSCN, etc.) with rule-to-KPI linking and auditable exceptions. |
+| **3GPP Rule Audit Packs** | 74 rules. Evaluates LTE, 5G NR, EN-DC, UMTS, and GSM checks (PCI/PSC clashes, mod-3, missing/one-way relations, stale external PCI, off-raster GSCN, etc.) with rule-to-KPI linking and auditable exceptions. |
 | **Sites Map (Dual Engine)** | Switch instantaneously between **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) and the built-in **Offline Vector Canvas** with identical geodesic RF sector rings. |
 | **Site 360** | Polar sector diagram, embedded Google Maps location preview, full cell table, and site-scoped rule findings in one view. |
 | **Export Centre** | Generates OGC KML 2.2 (Google Earth Pro & Web-safe profiles), multi-sheet Excel (`.xlsx`), formula-safe CSV, anonymised CSDB, and SHA-256 verified `.rnisproj` archives. |
@@ -180,7 +180,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.3.0`** *(current)* | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
+| **`v2.4.0`** *(current)* | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
+| `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
 | `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
 | `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
 | `v2.0.0` | `v2` | 2026-12-31 | Complete 13-view RNIS workbench, CSDB Schema Learner, Nokia RAML parser, KPI & Area engine, 3GPP rules, KML/XLSX/`.rnisproj` | — |
@@ -230,6 +231,27 @@ To enable live interactive **Google Maps** when hosting the web app:
 
 ---
 
+## Optimization Framework
+
+**Rule Audit** opens with a checklist for 2G, 3G, 4G and 5G: primary bottlenecks, core KPIs and high-leverage levers, 64 checkpoints in total.
+
+| Status | Meaning |
+| :--- | :--- |
+| **Act / Watch** | The network value is past its limit, or too many cells are |
+| **Good** | Evaluated without a problem |
+| **No data** | No KPI or rule result to judge from. Never counted as good |
+| **Manual check** | No data source, for example DSS trade-offs. Record your result and a note |
+
+A lever follows its checkpoints: **Use now**, **Consider** or **Not needed**.
+
+**Edit it to your targets.** Press **Edit thresholds** to change the Good, Bad and Critical limits of each KPI, and the share of cells for Watch and Act. You can also rename, switch off or add checkpoints, and restore the defaults. Everything is saved with the project. **Settings, Checkpoints** holds the same list as JSON, to copy it into another project.
+
+**Data.** Import KPI columns with the KPI name as header, for example `GSM Call Setup SR`, or choose the KPI for each column in the Import Wizard. To calculate from counters, set `vendorBinding` in the KPI Catalog.
+
+> All default limits are engineering values, not 3GPP limits. The new 3G, 4G and 5G KPIs have weight 0, so the Worst Cell Score stays comparable. Raise the weight in the KPI Catalog to include them.
+
+---
+
 ## SON Planning
 
 The **SON** screen holds 20 planning functions. Each one lists its inputs, proposes changes with a reason, and changes nothing by itself.
@@ -261,12 +283,12 @@ The XML holds only approved changes to objects that exist in your loaded dump, w
 
 ## Simulations & Test Results
 
-Results for `v2.3.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
+Results for `v2.4.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
 
 | Suite | Result |
 | :--- | :--- |
-| Automated tests (`npm test`) | 182 of 182 passed |
-| Browser audit, opened from `file://` in Chromium | 135 of 135 passed |
+| Automated tests (`npm test`) | 199 of 199 passed |
+| Browser audit, opened from `file://` in Chromium | 147 of 147 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
 
 ### Simulation 1: demo networks
@@ -275,12 +297,12 @@ Results for `v2.3.0` on 2026-12-31. All data is synthetic. No real operator file
 | :--- | ---: | ---: |
 | Sites / cells | 48 / 756 | 48 / 757 |
 | Neighbour and EN-DC relations | 4,552 | 4,486 |
-| KPI values (7 days) | 13,104 | 13,104 |
-| Rule findings | 0 | 31 (8 critical, 22 major, 1 minor) |
+| KPI values (7 days) | 68,544 | 68,544 |
+| Rule findings | 0 | 34 (8 critical, 23 major, 3 minor) |
 | CSDB and dump | 720 matched, 36 GSM cells without a dump | 718 matched, 36 GSM cells without a dump, 1 different, 1 only in CSDB, 1 only in dump |
 | Problem areas | 0 | 1 area of 6 sites, 1 single site, 2 single cells |
 
-The faulty demo contains 17 injected faults, and all of them are detected:
+The faulty demo contains 20 injected faults, and all of them are detected:
 
 | Category | Injected faults | Detected by |
 | :--- | :--- | :--- |
@@ -290,6 +312,7 @@ The faulty demo contains 17 injected faults, and all of them are detected:
 | Neighbours | One-way, handover forbidden, outdated stored PCI | `LTE-NBR-002`, `LTE-NBR-006`, `LTE-NBR-005` |
 | 5G and EN-DC | GSCN off the raster, missing LTE anchor | `NR-FRQ-003`, `ENDC-001` |
 | Correlation | Wrong PCI in CSDB, planned cell not on air, live cell missing from CSDB | Correlation screen |
+| 2G and 3G | Same and adjacent BCCH, SDCCH congestion, code tree nearly full | `GSM-BCH-001`, checkpoints `2G-B2` and `3G-B2` |
 | Data quality | Swapped latitude and longitude, blank azimuth | Site 360, inventory and map |
 
 ### Simulation 2: complete import of files
@@ -308,9 +331,9 @@ Two site databases (Excel and CSV), a zip with a 4G and a 5G Nokia-format dump, 
 
 | Scenario | Result |
 | :--- | :--- |
-| One fault for each of the 70 rules | Every rule finds its fault and can be switched off |
+| One fault for each of the 74 rules | Every rule finds its fault and can be switched off |
 | Brute-force comparison on 6 random networks of 180 cells | PCI collision, mod 3 and missing neighbours identical |
-| Rule parameters changed one by one | 30 of 30 change the result |
+| Rule parameters changed one by one | 31 of 31 change the result |
 | Different import order, repeated import, repeated analysis | Same result |
 | 40 randomly damaged dumps, empty, cut and oversized files | Message shown, no crash |
 
@@ -331,6 +354,15 @@ Two site databases (Excel and CSV), a zip with a 4G and a 5G Nokia-format dump, 
 | Plan XML applied to the dump, then checked with the rule audit | PCI collision, PCI confusion, root overlap and Ncs findings go to 0 |
 | Rollback XML applied afterwards | Every value restored |
 | 60,000 cells | 0.2 to 23 s per function |
+
+### Simulation 6: Optimization Framework
+
+| Scenario | Result |
+| :--- | :--- |
+| Network value and cell share of every KPI | Equal to a direct calculation from the raw counters |
+| Each KPI limit changed on its own | Status changes at once, without a new analysis |
+| No data, rules switched off, or a technology not loaded | Never shown as good |
+| Clean demo / faulty demo | 0 checkpoints flagged / all injected faults flagged |
 
 ### Run the simulations yourself
 
@@ -353,22 +385,23 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2026-12-31. The `v2.3.0` SON release is done. Of the 14 planned features, 1 is finished and 2 are started.
+Status on 2026-12-31. The `v2.4.0` release with the Optimization Framework is done. Of the 14 planned features, 1 is finished and 2 are started.
 
 ✅ Done · 🟡 Started · 📂 Needs real files · ⬜ Not started
 
 | Release | # | Feature | Status | Progress |
 | :--- | ---: | :--- | :--- | :--- |
 | **2.2** | | Full QA audit: import, correlation, KPI, areas, rules, exports | ✅ Done | See [CHANGELOG](./CHANGELOG.md) |
-| | | 70 of 72 planned rules | ✅ Done | `LTE-IDL-002` and `NR-TDD-002` remain open |
+| | | 74 rules, including 4 for GSM | ✅ Done | `LTE-IDL-002` and `NR-TDD-002` remain open |
 | | | Background worker with progress and cancel | ✅ Done | |
 | **2.3** | | 20 SON planning functions with approval queue, plan XML and rollback XML | ✅ Done | See the SON section |
-| **2.4** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| **2.4** | | Optimization Framework with editable checkpoints for 2G to 5G | ✅ Done | Rule Audit, first tab |
+| **2.5** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
 | | 5 | Automatic tests on GitHub for each change | 🟡 Started | Tests are written, the GitHub workflow is missing |
-| **2.5** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| **2.6** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
 | | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | |
@@ -390,6 +423,6 @@ Status on 2026-12-31. The `v2.3.0` SON release is done. Of the 14 planned featur
 
 <div align="center">
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.3.0`**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.4.0`**
 
 </div>

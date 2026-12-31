@@ -14,6 +14,7 @@ const fresh = (): ProjectState => structuredClone(clean);
 const L = (p: ProjectState, site: number, sec: number, band = 'B3') => p.cells.find(c => c.siteCode === `DXB${String(site).padStart(3, '0')}` && c.band === band && c.sectorKey.endsWith(`S${sec}`))!;
 const N = (p: ProjectState, site: number, sec: number) => L(p, site, sec, 'n78');
 const U = (p: ProjectState, site: number, sec: number) => L(p, site, sec, 'U2100');
+const G = (p: ProjectState, site: number, sec: number) => L(p, site, sec, 'GSM900');
 const inter = (p: ProjectState, type: string): { r: Relation; a: Cell; b: Cell } => {
   const by = new Map(p.cells.map(c => [c.cellKey, c]));
   for (const r of p.relations) { const a = by.get(r.srcCellKey)!, b = by.get(r.tgtCellKey!)!; if (r.type === type && a.siteKey !== b.siteKey) return { r, a, b }; }
@@ -92,6 +93,10 @@ const FAULTS: Record<string, (p: ProjectState) => RnisConfig | void> = {
   'UMTS-PSC-002': p => { U(p, 1, 2).umts!.psc = U(p, 1, 1).umts!.psc; },
   'UMTS-NBR-001': p => { U(p, 1, 1).umts!.intraNbrCount = 40; },
   'UMTS-FRQ-001': p => { U(p, 1, 1).umts!.uarfcnDl = 20000; },
+  'GSM-BCH-001': p => { G(p, 1, 2).gsm!.bcch = G(p, 1, 1).gsm!.bcch; },
+  'GSM-BSI-001': p => { const a = G(p, 1, 1).gsm!, b = G(p, 2, 1).gsm!; b.bcch = a.bcch; b.bsicNcc = a.bsicNcc; b.bsicBcc = a.bsicBcc; },
+  'GSM-FRQ-001': p => { G(p, 1, 1).gsm!.bcch = 900; },
+  'GSM-LAC-001': p => { G(p, 1, 1).gsm!.lac = '7'; },
   'UMTS-LAC-001': p => { U(p, 1, 1).umts!.lac = '7'; },
 };
 
@@ -116,7 +121,7 @@ for (const r of RULE_CATALOG) {
 test('No input means NOT_EVALUATED, never PASS', () => {
   const p = fresh();
   p.relations = [];
-  for (const c of p.cells) { if (c.lte) c.lte = {}; if (c.nr) c.nr = {}; if (c.umts) c.umts = {}; }
+  for (const c of p.cells) { if (c.lte) c.lte = {}; if (c.nr) c.nr = {}; if (c.umts) c.umts = {}; if (c.gsm) c.gsm = {}; }
   const wrong = run(p).summaries.filter(s => s.status === 'PASS' || s.status === 'VIOLATION').map(s => s.ruleId);
   assert.deepEqual(wrong, []);
 });

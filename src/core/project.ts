@@ -11,7 +11,7 @@ import { sha256Hex } from './security';
  */
 
 export const RNIS_SCHEMA_VERSION = 2;
-export const RNIS_APP_VERSION = '2.3.0';
+export const RNIS_APP_VERSION = '2.4.0';
 
 interface ProjectManifest {
   schemaVersion: number;
@@ -73,6 +73,7 @@ export async function packProject(
       ruleSummaries: state.ruleSummaries,
       ruleKpiLinks: state.ruleKpiLinks,
       ruleExceptions: state.ruleExceptions,
+      checkpointReviews: state.checkpointReviews,
       demoMeta: state.demoMeta,
       geojsonOverlay: state.geojsonOverlay,
       resultsStale: state.resultsStale,
@@ -244,6 +245,7 @@ export async function unpackProject(
     ruleSummaries: results.ruleSummaries || [],
     ruleKpiLinks: results.ruleKpiLinks || [],
     ruleExceptions: results.ruleExceptions || [],
+    checkpointReviews: results.checkpointReviews,
     demoMeta: results.demoMeta,
     geojsonOverlay: results.geojsonOverlay ?? null,
     templates: tmplData.templates || [],
