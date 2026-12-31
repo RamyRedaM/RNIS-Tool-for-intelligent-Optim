@@ -424,7 +424,7 @@ export default function App() {
   }, []);
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#f5f5f7] dark:bg-black text-[#1d1d1f] dark:text-[#f5f5f7]">
       <input
         ref={openFileRef}
         type="file"
@@ -611,15 +611,15 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-10 right-4 z-50 px-3.5 py-2 rounded shadow-lg border text-xs flex items-center gap-2 max-w-md ${
+          className={`fixed bottom-11 right-5 z-50 px-4 py-2.5 rounded-full shadow-lg border text-[12px] font-medium flex items-center gap-2 max-w-md apple-glass ${
             toast.kind === 'error'
-              ? 'bg-red-50 dark:bg-red-950 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
-              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+              ? 'border-[#d70015]/30 text-[#d70015] dark:text-[#ff453a]'
+              : 'border-black/[0.1] dark:border-white/[0.14] text-[#1d1d1f] dark:text-[#f5f5f7]'
           }`}
         >
           {toast.kind === 'error' && <AlertCircle className="w-3.5 h-3.5 shrink-0" />}
           <span className="truncate">{toast.text}</span>
-          <button onClick={() => setToast(null)} aria-label="Dismiss notification" className="text-slate-400 hover:text-slate-600">
+          <button onClick={() => setToast(null)} aria-label="Dismiss notification" className="text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>

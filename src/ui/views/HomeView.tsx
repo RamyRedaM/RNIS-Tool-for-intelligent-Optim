@@ -1,5 +1,6 @@
 import React from 'react';
 import { Upload, Map as MapIcon, ShieldCheck, AlertTriangle, Download, Play } from 'lucide-react';
+import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../../core/project';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
 
@@ -26,32 +27,36 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
   ];
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
-        <div className="space-y-1 max-w-2xl">
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+    <div className="p-8 max-w-6xl mx-auto space-y-7">
+      {/* Apple.com-inspired Hero */}
+      <div className="flex flex-wrap items-end justify-between gap-6 pb-6 border-b border-black/[0.08] dark:border-white/[0.1]">
+        <div className="space-y-2 max-w-2xl">
+          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b] tabular-nums">
+            Version {RNIS_APP_VERSION} · Project Schema v{RNIS_SCHEMA_VERSION} · Local-First Workbench
+          </div>
+          <h1 className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-[#1d1d1f] dark:text-[#f5f5f7]">
             RF Network Intelligence Studio
           </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            Offline single-file workbench for cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, and Google Earth KML/KMZ mapping.
+          <p className="text-[15px] leading-[1.48] text-[#515154] dark:text-[#a1a1a6] max-w-xl">
+            Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, interactive Google Maps, and offline KML/KMZ export.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={() => onLoadDemo('faulty')}
-            className="h-9 px-3.5 text-xs font-medium text-white bg-[var(--rnis-accent)] hover:bg-[var(--rnis-accent-hover)] rounded flex items-center gap-1.5 whitespace-nowrap"
+            className="h-9.5 px-5 text-[13px] font-medium text-white bg-[var(--rnis-accent)] hover:bg-[var(--rnis-accent-hover)] rounded-full flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-sm"
           >
-            <Play className="w-3.5 h-3.5" /> Load Faulty Demo
+            <Play className="w-3.5 h-3.5 fill-current" /> Load Faulty Demo
           </button>
           <button
             onClick={() => onLoadDemo('clean')}
-            className="h-9 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded whitespace-nowrap"
+            className="h-9.5 px-4 text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-white dark:bg-[#1d1d1f] border border-black/[0.12] dark:border-white/[0.16] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] rounded-full whitespace-nowrap cursor-pointer"
           >
             Load Clean Demo
           </button>
           <button
             onClick={() => onNavigate('import')}
-            className="h-9 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded flex items-center gap-1.5 whitespace-nowrap"
+            className="h-9.5 px-4 text-[13px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] bg-white dark:bg-[#1d1d1f] border border-black/[0.12] dark:border-white/[0.16] hover:bg-black/[0.03] dark:hover:bg-white/[0.06] rounded-full flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" /> Import Files
           </button>
@@ -60,33 +65,33 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
 
       {/* Headline Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Physical Sites / Cells</div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-            {project.sites.length.toLocaleString()} <span className="text-sm font-normal text-slate-400">/ {project.cells.length.toLocaleString()}</span>
+        <div className="apple-card p-5">
+          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b]">Physical Sites / Cells</div>
+          <div className="mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.025em] tabular-nums text-[#1d1d1f] dark:text-[#f5f5f7]">
+            {project.sites.length.toLocaleString()} <span className="text-[15px] font-normal text-[#86868b]">/ {project.cells.length.toLocaleString()}</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 tabular-nums">{project.nodes.length} nodes · {project.relations.length} relations</div>
+          <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b] tabular-nums">{project.nodes.length} nodes · {project.relations.length} relations</div>
         </div>
-        <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Degraded Cells (KPI)</div>
-          <div className={`mt-1 text-2xl font-semibold tabular-nums ${degradedCells > 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'}`}>
+        <div className="apple-card p-5">
+          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b]">Degraded Cells (KPI)</div>
+          <div className={`mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.025em] tabular-nums ${degradedCells > 0 ? 'text-[#d70015] dark:text-[#ff453a]' : 'text-[#1d1d1f] dark:text-[#f5f5f7]'}`}>
             {degradedCells.toLocaleString()}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 tabular-nums">{project.problemAreas.length} classified spatial group(s)</div>
+          <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b] tabular-nums">{project.problemAreas.length} classified spatial group(s)</div>
         </div>
-        <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Rule Findings</div>
-          <div className={`mt-1 text-2xl font-semibold tabular-nums ${critVios > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-900 dark:text-slate-100'}`}>
+        <div className="apple-card p-5">
+          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b]">Rule Findings</div>
+          <div className={`mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.025em] tabular-nums ${critVios > 0 ? 'text-[#b25000] dark:text-[#ff9f0a]' : 'text-[#1d1d1f] dark:text-[#f5f5f7]'}`}>
             {activeVios.length.toLocaleString()}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 tabular-nums">{critVios} critical · {project.ruleExceptions.length} excepted</div>
+          <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b] tabular-nums">{critVios} critical · {project.ruleExceptions.length} excepted</div>
         </div>
-        <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Data Sources Loaded</div>
-          <div className="mt-1 text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+        <div className="apple-card p-5">
+          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b]">Data Sources Loaded</div>
+          <div className="mt-1.5 text-[28px] leading-none font-semibold tracking-[-0.025em] tabular-nums text-[#1d1d1f] dark:text-[#f5f5f7]">
             {project.sources.length}
           </div>
-          <div className="mt-1 text-[11px] text-slate-500">
+          <div className="mt-2 text-[11.5px] text-[#6e6e73] dark:text-[#86868b]">
             {project.sources.length ? `Avg quality ${Math.round(project.sources.reduce((a, s) => a + (s.quality?.overall ?? 100), 0) / project.sources.length)}/100` : 'No files imported yet'}
           </div>
         </div>
@@ -94,29 +99,29 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
 
       {/* Guided workflow */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Workflow Guide</h2>
-            <button onClick={onRunDummyWorker} className="text-xs text-[var(--rnis-accent)] hover:underline">
+        <div className="lg:col-span-2 apple-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
+            <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Workflow Guide</h2>
+            <button onClick={onRunDummyWorker} className="text-[12px] font-medium text-[var(--rnis-accent)] hover:underline cursor-pointer">
               Test cancellable worker (10s)
             </button>
           </div>
-          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
             {steps.map((s) => (
-              <div key={s.num} className="px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                <div className="flex items-start gap-3 min-w-0">
-                  <span className="font-mono text-xs text-slate-400 pt-0.5">{s.num}.</span>
+              <div key={s.num} className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-black/[0.02] dark:hover:bg-white/[0.03] transition-colors">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="font-mono text-[12px] text-[#86868b] pt-0.5 tabular-nums">{s.num}.</span>
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <div className="text-[13px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
                       {s.title}
-                      {s.done && <span className="ml-2 font-normal text-emerald-600 dark:text-emerald-400">Ready</span>}
+                      {s.done && <span className="ml-2 text-[11.5px] font-medium text-[#248a3d] dark:text-[#30d158]">Ready</span>}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">{s.desc}</div>
+                    <div className="text-[12.5px] text-[#6e6e73] dark:text-[#a1a1a6]">{s.desc}</div>
                   </div>
                 </div>
                 <button
                   onClick={() => onNavigate(s.view)}
-                  className="px-2.5 py-1 text-xs border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0"
+                  className="h-7.5 px-3.5 text-[12px] font-medium border border-black/[0.1] dark:border-white/[0.14] rounded-full hover:bg-black/[0.04] dark:hover:bg-white/[0.08] text-[#1d1d1f] dark:text-[#f5f5f7] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Open
                 </button>
@@ -126,18 +131,18 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
         </div>
 
         {/* Top problem areas or empty state */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded flex flex-col">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Top Problem Areas</h2>
+        <div className="apple-card flex flex-col overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
+            <h2 className="text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Top Problem Areas</h2>
             {hasData && (
-              <button onClick={() => onNavigate('areas')} className="text-xs text-[var(--rnis-accent)] hover:underline">
+              <button onClick={() => onNavigate('areas')} className="text-[12px] font-medium text-[var(--rnis-accent)] hover:underline cursor-pointer">
                 View all
               </button>
             )}
           </div>
-          <div className="p-4 flex-1 space-y-3 text-xs">
+          <div className="p-5 flex-1 space-y-3 text-[12.5px]">
             {project.problemAreas.length === 0 ? (
-              <div className="text-slate-500 dark:text-slate-400 py-8 text-center space-y-2">
+              <div className="text-[#6e6e73] dark:text-[#a1a1a6] py-10 text-center space-y-2 leading-relaxed">
                 <p>{hasData ? 'No spatial degradation groups detected.' : 'Load a demo network or import CSDB and KPI files to identify problem areas.'}</p>
               </div>
             ) : (
@@ -145,16 +150,16 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
                 <button
                   key={pa.id}
                   onClick={() => { onSelectArea(pa.id); onNavigate('map'); }}
-                  className="w-full text-left pb-3 border-b border-slate-100 dark:border-slate-800 last:border-0 hover:opacity-80 transition-opacity"
+                  className="w-full text-left pb-3 border-b border-black/[0.06] dark:border-white/[0.08] last:border-0 hover:opacity-75 transition-opacity cursor-pointer"
                 >
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className={pa.spatialClass === 'Area' || pa.spatialClass === 'Layer-wide' ? 'font-semibold text-red-600 dark:text-red-400' : 'font-semibold text-amber-600 dark:text-amber-400'}>
+                    <span className={pa.spatialClass === 'Area' || pa.spatialClass === 'Layer-wide' ? 'font-semibold text-[#d70015] dark:text-[#ff453a]' : 'font-semibold text-[#b25000] dark:text-[#ff9f0a]'}>
                       {pa.spatialClass}
                     </span>
-                    <span className="tabular-nums text-slate-500">{pa.degradedSites}/{pa.totalSitesInHull} sites</span>
+                    <span className="tabular-nums text-[#6e6e73] dark:text-[#86868b]">{pa.degradedSites}/{pa.totalSitesInHull} sites</span>
                   </div>
-                  <div className="mt-0.5 text-slate-800 dark:text-slate-200 font-medium">{pa.dominantKpiName}</div>
-                  <div className="text-[11px] text-slate-500">{pa.cellKeys.length} cell(s) · {pa.onsetTime}</div>
+                  <div className="mt-0.5 text-[#1d1d1f] dark:text-[#f5f5f7] font-medium">{pa.dominantKpiName}</div>
+                  <div className="text-[11px] text-[#6e6e73] dark:text-[#86868b]">{pa.cellKeys.length} cell(s) · {pa.onsetTime}</div>
                 </button>
               ))
             )}
@@ -164,47 +169,47 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
 
       {/* Quick actions */}
       {hasData && (
-        <div className="flex flex-wrap gap-2 pt-2">
-          <button onClick={() => onNavigate('map')} className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded hover:border-[var(--rnis-accent)] flex items-center gap-1.5">
-            <MapIcon className="w-3.5 h-3.5" /> Open Thematic Map
+        <div className="flex flex-wrap gap-2.5 pt-1">
+          <button onClick={() => onNavigate('map')} className="h-9 px-4 text-[12.5px] font-medium bg-white dark:bg-[#1d1d1f] border border-black/[0.1] dark:border-white/[0.14] rounded-full hover:border-[var(--rnis-accent)] flex items-center gap-1.5 cursor-pointer">
+            <MapIcon className="w-3.5 h-3.5 text-[var(--rnis-accent)]" /> Open Sites Map
           </button>
-          <button onClick={() => onNavigate('rules')} className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded hover:border-[var(--rnis-accent)] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" /> Inspect 3GPP Rule Audit
+          <button onClick={() => onNavigate('rules')} className="h-9 px-4 text-[12.5px] font-medium bg-white dark:bg-[#1d1d1f] border border-black/[0.1] dark:border-white/[0.14] rounded-full hover:border-[var(--rnis-accent)] flex items-center gap-1.5 cursor-pointer">
+            <ShieldCheck className="w-3.5 h-3.5 text-[var(--rnis-accent)]" /> Inspect 3GPP Rule Audit
           </button>
-          <button onClick={() => onNavigate('areas')} className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded hover:border-[var(--rnis-accent)] flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" /> Investigate Problem Areas
+          <button onClick={() => onNavigate('areas')} className="h-9 px-4 text-[12.5px] font-medium bg-white dark:bg-[#1d1d1f] border border-black/[0.1] dark:border-white/[0.14] rounded-full hover:border-[var(--rnis-accent)] flex items-center gap-1.5 cursor-pointer">
+            <AlertTriangle className="w-3.5 h-3.5 text-[var(--rnis-accent)]" /> Investigate Problem Areas
           </button>
-          <button onClick={() => onNavigate('export')} className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded hover:border-[var(--rnis-accent)] flex items-center gap-1.5">
-            <Download className="w-3.5 h-3.5" /> Export KMZ / Excel
+          <button onClick={() => onNavigate('export')} className="h-9 px-4 text-[12.5px] font-medium bg-white dark:bg-[#1d1d1f] border border-black/[0.1] dark:border-white/[0.14] rounded-full hover:border-[var(--rnis-accent)] flex items-center gap-1.5 cursor-pointer">
+            <Download className="w-3.5 h-3.5 text-[var(--rnis-accent)]" /> Export KMZ / Excel
           </button>
         </div>
       )}
 
       {/* Data Quality Breakdown */}
       {project.sources.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-100">
+        <div className="apple-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] text-[15px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
             Data Quality Scores
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500">
+            <table className="w-full text-[12px]">
+              <thead className="bg-black/[0.025] dark:bg-white/[0.04] text-[#6e6e73] dark:text-[#86868b]">
                 <tr>
-                  <th className="px-4 py-2 text-left font-medium">Source</th>
-                  <th className="px-4 py-2 text-left font-medium">File</th>
-                  <th className="px-4 py-2 text-right font-medium">Rows / MOs</th>
-                  <th className="px-4 py-2 text-right font-medium">Overall</th>
-                  <th className="px-4 py-2 text-left font-medium">Notes</th>
+                  <th className="px-5 py-2.5 text-left font-medium">Source</th>
+                  <th className="px-5 py-2.5 text-left font-medium">File</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Rows / MOs</th>
+                  <th className="px-5 py-2.5 text-right font-medium">Overall</th>
+                  <th className="px-5 py-2.5 text-left font-medium">Notes</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
+              <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.08] tabular-nums">
                 {project.sources.map((src) => (
                   <tr key={src.id}>
-                    <td className="px-4 py-2 font-medium uppercase text-[11px]">{src.type}</td>
-                    <td className="px-4 py-2 font-mono text-[11px]">{src.fileName}</td>
-                    <td className="px-4 py-2 text-right">{src.rowsOrObjects.toLocaleString()}</td>
-                    <td className="px-4 py-2 text-right font-semibold">{src.quality?.overall ?? '-'}/100</td>
-                    <td className="px-4 py-2 text-slate-500">{src.quality?.reasons.join(' · ') || 'OK'}</td>
+                    <td className="px-5 py-2.5 font-semibold text-[11px]">{src.type.toUpperCase()}</td>
+                    <td className="px-5 py-2.5 font-mono text-[11px]">{src.fileName}</td>
+                    <td className="px-5 py-2.5 text-right">{src.rowsOrObjects.toLocaleString()}</td>
+                    <td className="px-5 py-2.5 text-right font-semibold">{src.quality?.overall ?? '-'}/100</td>
+                    <td className="px-5 py-2.5 text-[#6e6e73] dark:text-[#a1a1a6]">{src.quality?.reasons.join(' · ') || 'OK'}</td>
                   </tr>
                 ))}
               </tbody>

@@ -272,16 +272,16 @@ export const MapView: React.FC<MapViewProps> = ({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="px-4 py-2 border-b border-black/[0.08] dark:border-white/[0.1] bg-[#fbfbfd] dark:bg-[#161617] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 overflow-hidden" role="group" aria-label="Base map engine">
+          <div className="inline-flex p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08]" role="group" aria-label="Base map engine">
             <button
               type="button"
               onClick={() => setBaseMap('google')}
-              className={`h-7 px-2.5 flex items-center gap-1 font-medium transition-colors ${
+              className={`h-6.5 px-3 rounded-full flex items-center gap-1.5 font-medium transition-all cursor-pointer ${
                 baseMap === 'google'
-                  ? 'bg-[var(--rnis-accent)] text-white'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  ? 'bg-white dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
+                  : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7]'
               }`}
             >
               <Globe className="w-3 h-3" /> Google Maps
@@ -289,10 +289,10 @@ export const MapView: React.FC<MapViewProps> = ({
             <button
               type="button"
               onClick={() => setBaseMap('offline')}
-              className={`h-7 px-2.5 flex items-center gap-1 font-medium border-l border-slate-200 dark:border-slate-700 transition-colors ${
+              className={`h-6.5 px-3 rounded-full flex items-center gap-1.5 font-medium transition-all cursor-pointer ${
                 baseMap === 'offline'
-                  ? 'bg-[var(--rnis-accent)] text-white'
-                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  ? 'bg-white dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
+                  : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7]'
               }`}
             >
               <Layers className="w-3 h-3" /> Offline Vector
@@ -305,7 +305,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 aria-label="Google Maps style"
                 value={mapType}
                 onChange={e => setMapType(e.target.value as GoogleMapTypeId)}
-                className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800"
+                className="h-7 px-2.5 border border-black/[0.1] dark:border-white/[0.12] rounded-full bg-white dark:bg-[#1d1d1f]"
               >
                 <option value="hybrid">Hybrid</option>
                 <option value="roadmap">Roadmap</option>
@@ -321,10 +321,10 @@ export const MapView: React.FC<MapViewProps> = ({
             </>
           )}
 
-          <select aria-label="Radius mode" value={radiusMode} onChange={e => setRadiusMode(e.target.value as 'adaptive' | 'urban' | 'suburban')} className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800">
+          <select aria-label="Radius mode" value={radiusMode} onChange={e => setRadiusMode(e.target.value as 'adaptive' | 'urban' | 'suburban')} className="h-7 px-2.5 border border-black/[0.1] dark:border-white/[0.12] rounded-full bg-white dark:bg-[#1d1d1f]">
             <option value="adaptive">Adaptive radius</option><option value="urban">Urban (400m)</option><option value="suburban">Suburban (800m)</option>
           </select>
-          <select aria-label="Color palette" value={paletteMode} onChange={e => setPaletteMode(e.target.value as 'traffic' | 'colorblind')} className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800">
+          <select aria-label="Color palette" value={paletteMode} onChange={e => setPaletteMode(e.target.value as 'traffic' | 'colorblind')} className="h-7 px-2.5 border border-black/[0.1] dark:border-white/[0.12] rounded-full bg-white dark:bg-[#1d1d1f]">
             <option value="traffic">Traffic-light</option><option value="colorblind">Color-blind safe</option>
           </select>
           <label className="flex items-center gap-1"><input type="checkbox" checked={showAreas} onChange={e => setShowAreas(e.target.checked)} /> Areas</label>

@@ -3,6 +3,7 @@ import {
   Home, Upload, Table2, FileCode2, GitCompare, BarChart3,
   AlertTriangle, ShieldCheck, Map as MapIcon, Compass, Download, Settings, HelpCircle,
 } from 'lucide-react';
+import { RNIS_APP_VERSION } from '../../core/project';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
 
@@ -54,11 +55,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
   };
 
   return (
-    <aside className="w-52 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col justify-between overflow-y-auto">
-      <nav aria-label="Primary navigation" className="p-2.5 space-y-5">
+    <aside className="w-56 shrink-0 border-r border-black/[0.08] dark:border-white/[0.1] bg-[#fbfbfd] dark:bg-[#121214] flex flex-col justify-between overflow-y-auto">
+      <nav aria-label="Primary navigation" className="p-3 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
-            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-[#6e6e73] dark:text-[#86868b] tracking-[0.01em]">
               {group.label}
             </div>
             <ul className="space-y-0.5">
@@ -71,18 +72,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
                     <button
                       onClick={() => onNavigate(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`w-full h-8 px-2.5 rounded text-xs flex items-center justify-between gap-2 transition-colors whitespace-nowrap ${
+                      className={`w-full h-8.5 px-2.5 rounded-lg text-[12.5px] flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                         active
-                          ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
-                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-200'
+                          ? 'bg-black/[0.065] dark:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold'
+                          : 'text-[#515154] dark:text-[#a1a1a6] hover:bg-black/[0.035] dark:hover:bg-white/[0.06] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] font-normal'
                       }`}
                     >
-                      <span className="flex items-center gap-2 min-w-0 truncate">
-                        <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--rnis-accent)]' : ''}`} />
+                      <span className="flex items-center gap-2.5 min-w-0 truncate">
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--rnis-accent)]' : 'text-[#86868b]'}`} />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {cnt !== null && (
-                        <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{cnt}</span>
+                        <span className="text-[11px] font-medium tabular-nums text-[#6e6e73] dark:text-[#86868b]">{cnt}</span>
                       )}
                     </button>
                   </li>
@@ -93,8 +94,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
         ))}
       </nav>
 
-      <div className="p-3 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
-        <div className="font-medium text-slate-700 dark:text-slate-300">Data Summary</div>
+      <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.08] text-[11px] text-[#6e6e73] dark:text-[#86868b] space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Data Summary</span>
+          <span className="tabular-nums text-[10px]">v{RNIS_APP_VERSION}</span>
+        </div>
         <div className="tabular-nums flex justify-between"><span>Sites</span><span>{project.sites.length.toLocaleString()}</span></div>
         <div className="tabular-nums flex justify-between"><span>Cells</span><span>{project.cells.length.toLocaleString()}</span></div>
         <div className="tabular-nums flex justify-between"><span>Relations</span><span>{project.relations.length.toLocaleString()}</span></div>

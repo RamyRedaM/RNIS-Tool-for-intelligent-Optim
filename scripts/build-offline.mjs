@@ -62,3 +62,15 @@ const ok = checkOfflineFile(outPath);
 if (!ok) {
   process.exit(1);
 }
+
+// Publish downloadable offline HTML copies under releases/ (not gitignored) for GitHub README links
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const version = pkg.version || '2.1.0';
+const releasesDir = path.join(rootDir, 'releases');
+fs.mkdirSync(releasesDir, { recursive: true });
+const versionedPath = path.join(releasesDir, `RNIS-v${version}.html`);
+const latestPath = path.join(releasesDir, 'RNIS-offline.html');
+fs.copyFileSync(outPath, versionedPath);
+fs.copyFileSync(outPath, latestPath);
+console.log(`[RNIS offline build] Published ${versionedPath} and ${latestPath}`);
+

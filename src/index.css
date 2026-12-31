@@ -1,31 +1,133 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Apple.com & Apple Human Interface Guidelines design palette (100% offline-safe system SF stack) */
+@theme {
+  /* Cool neutral ramp mapped cleanly across light & dark surfaces */
+  --color-slate-50: #f5f5f7;
+  --color-slate-100: #ececf0;
+  --color-slate-200: #d2d2d7;
+  --color-slate-300: #c7c7cc;
+  --color-slate-400: #86868b;
+  --color-slate-500: #6e6e73;
+  --color-slate-600: #515154;
+  --color-slate-700: #3a3a3c;
+  --color-slate-800: #2c2c2e;
+  --color-slate-900: #1d1d1f;
+  --color-slate-950: #000000;
+
+  /* Apple semantic accent hues */
+  --color-blue-50: #eef6ff;
+  --color-blue-100: #dbeafe;
+  --color-blue-500: #0077ed;
+  --color-blue-600: #0071e3;
+  --color-blue-700: #0066cc;
+  --color-blue-950: #0a2540;
+
+  --color-emerald-400: #30d158;
+  --color-emerald-600: #248a3d;
+  --color-emerald-700: #1c7430;
+
+  --color-amber-50: #fff8eb;
+  --color-amber-200: #fed7aa;
+  --color-amber-300: #ffd426;
+  --color-amber-400: #ff9f0a;
+  --color-amber-600: #b25000;
+  --color-amber-700: #8f3f00;
+  --color-amber-900: #5c3100;
+  --color-amber-950: #2c1a00;
+
+  --color-red-400: #ff453a;
+  --color-red-500: #ff3b30;
+  --color-red-600: #d70015;
+  --color-red-700: #b00010;
+  --color-red-950: #2d0a0c;
+}
+
 :root {
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  --rnis-accent: #0f52ba;
-  --rnis-accent-hover: #0a3f94;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --rnis-bg: #f5f5f7;
+  --rnis-surface: #ffffff;
+  --rnis-surface-subtle: #fbfbfd;
+  --rnis-border: rgba(0, 0, 0, 0.08);
+  --rnis-border-strong: rgba(0, 0, 0, 0.14);
+  --rnis-text: #1d1d1f;
+  --rnis-text-secondary: #6e6e73;
+  --rnis-accent: #0071e3;
+  --rnis-accent-hover: #0077ed;
+  --rnis-accent-soft: rgba(0, 113, 227, 0.1);
+  --rnis-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.03);
+  --rnis-glass-bg: rgba(251, 251, 253, 0.82);
 }
 
 .dark {
-  --rnis-accent: #3b82f6;
-  --rnis-accent-hover: #2563eb;
+  --rnis-bg: #000000;
+  --rnis-surface: #1d1d1f;
+  --rnis-surface-subtle: #141416;
+  --rnis-border: rgba(255, 255, 255, 0.12);
+  --rnis-border-strong: rgba(255, 255, 255, 0.18);
+  --rnis-text: #f5f5f7;
+  --rnis-text-secondary: #a1a1a6;
+  --rnis-accent: #2997ff;
+  --rnis-accent-hover: #40a2ff;
+  --rnis-accent-soft: rgba(41, 151, 255, 0.16);
+  --rnis-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 4px 18px rgba(0, 0, 0, 0.35);
+  --rnis-glass-bg: rgba(22, 22, 23, 0.82);
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--rnis-bg);
+  color: var(--rnis-text);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.022em;
+  text-wrap: balance;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom subtle scrollbars for dense engineering grids */
+.apple-glass {
+  background-color: var(--rnis-glass-bg);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+}
+
+.apple-card {
+  background-color: var(--rnis-surface);
+  border: 1px solid var(--rnis-border);
+  box-shadow: var(--rnis-shadow-card);
+  border-radius: 16px;
+}
+
+/* Smooth Apple-inspired transitions */
+button,
+a,
+input,
+select,
+textarea {
+  transition-timing-function: cubic-bezier(0.28, 0.11, 0.32, 1);
+  transition-duration: 160ms;
+}
+
+/* macOS-style minimal scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -34,14 +136,36 @@ html, body, #root {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
-  border-radius: 4px;
+  background: rgba(134, 134, 139, 0.35);
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.55);
+  background: rgba(134, 134, 139, 0.55);
 }
 
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, a:focus-visible {
-  outline: 2px solid var(--rnis-accent);
-  outline-offset: 1px;
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.32);
+}
+
+.dark button:focus-visible,
+.dark input:focus-visible,
+.dark select:focus-visible,
+.dark textarea:focus-visible,
+.dark a:focus-visible {
+  box-shadow: 0 0 0 3px rgba(41, 151, 255, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
