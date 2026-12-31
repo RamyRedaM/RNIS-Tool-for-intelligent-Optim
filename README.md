@@ -42,7 +42,8 @@ All customer network data stays **strictly on your machine** — no backend uplo
 - [Version Tracking & Release Policy](#version-tracking--release-policy)
 - [Local Development & Building](#local-development--building)
 - [Optional Google Maps API Setup](#optional-google-maps-api-setup)
-- [Verification & Self-Tests](#verification--self-tests)
+- [Simulations & Test Results](#simulations--test-results)
+- [Roadmap & Progress](#roadmap--progress)
 - [Privacy, Security & Attribution](#privacy-security--attribution)
 
 ---
@@ -72,9 +73,9 @@ Open `http://localhost:3000` in your browser.
 | **Import Wizard & Schema Learner** | Auto-detects columns across diverse CSDB layouts (`.xlsx`, `.xlsm`, `.csv`), including DMS coordinates (`25°12'17.28"N`). |
 | **Nokia RAML Dump Explorer** | Streaming two-pass XML / `.gz` / `.zip` parser with XXE safety, Parameter Resolver, and `NRCELL` `trackingAreaDN` resolution. |
 | **Correlation & Diff Resolver** | Matches CSDB against live RAML dumps by MRBTS ID, CGI, and proximity; lets engineers accept dump values, keep CSDB, or flag diffs. |
-| **OSS KPI Analytics** | Recomputes KPI ratios strictly from counters (no flawed averaging of percentages), detects degradation, and ranks worst cells. |
+| **OSS KPI Analytics** | Calculates KPI ratios from summed counters when counters are loaded, detects degradation, and ranks worst cells. |
 | **Spatial Problem Areas** | Convex-hull clustering that separates true multi-site RF **Areas** from isolated single-site faults or layer-wide issues. |
-| **3GPP Rule Audit Packs** | Evaluates LTE, 5G NR, EN-DC, and UMTS checks (PCI/PSC clashes, mod-3, missing/one-way relations, stale external PCI, off-raster GSCN, etc.) with rule-to-KPI linking and auditable exceptions. |
+| **3GPP Rule Audit Packs** | 70 rules. Evaluates LTE, 5G NR, EN-DC, and UMTS checks (PCI/PSC clashes, mod-3, missing/one-way relations, stale external PCI, off-raster GSCN, etc.) with rule-to-KPI linking and auditable exceptions. |
 | **Sites Map (Dual Engine)** | Switch instantaneously between **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) and the built-in **Offline Vector Canvas** with identical geodesic RF sector rings. |
 | **Site 360** | Polar sector diagram, embedded Google Maps location preview, full cell table, and site-scoped rule findings in one view. |
 | **Export Centre** | Generates OGC KML 2.2 (Google Earth Pro & Web-safe profiles), multi-sheet Excel (`.xlsx`), formula-safe CSV, anonymised CSDB, and SHA-256 verified `.rnisproj` archives. |
@@ -109,15 +110,15 @@ Open `http://localhost:3000` in your browser.
 - Open **Problem Areas** to separate true localized clusters (**Area** / **Small group**) from isolated faults. Click any area to jump straight to it on the map.
 
 ### 6. Run 3GPP Rule Audit
-- Open **Rule Audit** and click **Re-run Analysis** whenever inputs, correlation diffs, or settings change.
+- Open **Rule Audit** and press **Recalculate** whenever inputs, correlation diffs, or settings change.
 - Click any violation to inspect exact evidence, 3GPP references, and recommendations in the right-hand inspector panel.
-- Add documented **Rule Exceptions** with reason and 90-day expiry — every exception is recorded in the **Activity & Audit Log**.
+- Add documented **Rule Exceptions** with your own reason and expiry date. Every exception is recorded in the **Activity & Audit Log**.
 
 ### 7. Inspect Sites on the Map & Site 360
 - Open **Sites Map** to view every site geographically:
-  - Toggle **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) or **Offline Vector**.
+  - In the hosted web app with a key, toggle **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) or **Offline Vector**.
   - Toggle **Site Pins**, **Sectors**, **Areas**, and **Violations**.
-  - Switch ring sizing (**Adaptive**, **Urban 400m**, **Suburban 800m**) and color palettes (**Traffic-light** or **Color-blind safe**).
+  - Switch ring sizing (**Adaptive**, **Urban 400m**, **Suburban 800m**, **Rural 1500m**) and color palettes (**Traffic-light** or **Color-blind safe**).
   - Use **Ruler** to measure geodesic distance between any two points.
   - Upload a custom **GeoJSON** boundary overlay directly from disk.
   - Click any **site pin** to open its summary card and click **Open Site 360**.
@@ -125,7 +126,7 @@ Open `http://localhost:3000` in your browser.
 
 ### 8. Export Reports & Save Your Project
 - Open **Export Centre** to download:
-  - **Google Earth KML 2.2** (Pro or Web-safe profile)
+  - **Google Earth KML 2.2** (Pro or Web-safe profile), filtered by technology, region, cluster, band, KPI class or problem area
   - **Excel Audit Workbook (`.xlsx`)** (multi-sheet pure-TypeScript export)
   - **Anonymised CSDB (`.csv`)** (strips original site codes and coordinates for safe external sharing)
   - **Encrypted or Plain `.rnisproj` Archive** (full or lite mode, SHA-256 verified manifest)
@@ -228,26 +229,110 @@ To enable live interactive **Google Maps** when hosting the web app:
 
 ---
 
-## Verification & Self-Tests
+## Simulations & Test Results
+
+Results for `v2.2.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
+
+| Suite | Result |
+| :--- | :--- |
+| Automated tests (`npm test`) | 139 of 139 passed |
+| Browser audit, opened from `file://` in Chromium | 102 of 102 passed |
+| Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
+
+### Simulation 1: demo networks
+
+| | Clean demo | Faulty demo |
+| :--- | ---: | ---: |
+| Sites / cells | 48 / 720 | 48 / 721 |
+| Neighbour and EN-DC relations | 4,552 | 4,486 |
+| KPI values (7 days) | 13,104 | 13,104 |
+| Rule findings | 0 | 31 (8 critical, 22 major, 1 minor) |
+| CSDB and dump | 720 matched | 718 matched, 1 different, 1 only in CSDB, 1 only in dump |
+| Problem areas | 0 | 1 area of 6 sites, 1 single site, 2 single cells |
+
+The faulty demo contains 17 injected faults, and all of them are detected:
+
+| Category | Injected faults | Detected by |
+| :--- | :--- | :--- |
+| PCI | Collision, confusion, co-sited mod 3 | `LTE-PCI-002`, `LTE-PCI-003`, `LTE-PCI-004` |
+| PRACH | Root overlap through the wrap from 837 to 0, Ncs too small for the cell radius | `LTE-RSI-002`, `LTE-RSI-003` |
+| Mobility | A1 below A2, mixed TAC on one site | `LTE-MOB-003`, `LTE-TAC-001` |
+| Neighbours | One-way, handover forbidden, outdated stored PCI | `LTE-NBR-002`, `LTE-NBR-006`, `LTE-NBR-005` |
+| 5G and EN-DC | GSCN off the raster, missing LTE anchor | `NR-FRQ-003`, `ENDC-001` |
+| Correlation | Wrong PCI in CSDB, planned cell not on air, live cell missing from CSDB | Correlation screen |
+| Data quality | Swapped latitude and longitude, blank azimuth | Site 360, inventory and map |
+
+### Simulation 2: complete import of files
+
+Two site databases (Excel and CSV), a zip with a 4G and a 5G Nokia-format dump, and a KPI counter file. The files are in [`tests/fixtures`](./tests/fixtures).
+
+| Step | Result |
+| :--- | :--- |
+| Site database | 12 sites, 72 cells |
+| Dump correlation | 71 matched, 1 with a different PCI, 1 only in the dump |
+| KPI counters | 2,268 KPI values, 1 row with an unknown cell reported |
+| Worst cell | `AUH003_L18_2`, the cell with the injected RRC failure |
+| Problem area | 4 of 4 affected sites, start time 2026-12-28 05:00 UTC, as injected |
+
+### Simulation 3: rules, settings and robustness
+
+| Scenario | Result |
+| :--- | :--- |
+| One fault for each of the 70 rules | Every rule finds its fault and can be switched off |
+| Brute-force comparison on 6 random networks of 180 cells | PCI collision, mod 3 and missing neighbours identical |
+| Rule parameters changed one by one | 30 of 30 change the result |
+| Different import order, repeated import, repeated analysis | Same result |
+| 40 randomly damaged dumps, empty, cut and oversized files | Message shown, no crash |
+
+### Simulation 4: size
+
+| Scenario | Time on a two-core test machine |
+| :--- | ---: |
+| Import and analysis of 60,000 cells | about 15 s |
+| 309 MB dump with 1.19 million objects and 54,000 cells | 57 s |
+
+### Run the simulations yourself
 
 ```bash
-npm test                                   # 139 tests on the data path, KPI maths, settings and rules
-npm run build:offline                      # builds dist/RNIS.html and checks that it is self-contained
-python3 tests/browser/audit.py             # 102 checks in a real browser, opened from file:// (needs Playwright and openpyxl)
+npm test
+npm run build:offline
+python3 tests/browser/audit.py    # needs Playwright and openpyxl
 ```
 
-What they cover:
-- Every one of the 70 rules detects its own injected fault, can be switched off, and never reports more than 100% coverage.
-- PCI collision, mod 3 and missing neighbours equal an independent brute-force calculation on random networks.
-- Every rule parameter and analysis setting changes the result.
-- Import order and repeated imports do not change the result.
-- Broken, truncated and hostile files produce a message, not a crash.
-- Save and open, encryption, and every Google Earth export option.
+### Known limits
 
-Known limits:
-- Parameter and counter names in the default dictionary are marked by confidence. Check those marked `C (VERIFY)` against your own dump.
-- `LTE-IDL-002` and `NR-TDD-002` from the specification are not built. Only Nokia RAML dumps are supported.
-- Tested up to a 309 MB dump with 1.19 million objects, and 60,000 cells. Much larger dumps may exceed browser memory, so load only the classes you need.
+- Nokia parameter and counter names still need a check against a real dump and KPI export. Start with those marked `C (VERIFY)`.
+- Firefox, Safari and the live Google Maps view have not been tested.
+- Rules `LTE-IDL-002` and `NR-TDD-002` are not built. Only Nokia RAML dumps are supported.
+- Dumps far above 300 MB may exceed browser memory, so load only the classes you need.
+
+---
+
+## Roadmap & Progress
+
+Status on 2026-12-31. The `v2.2.0` foundation is done. Of the 14 planned features, 2 are started and none is finished.
+
+✅ Done · 🟡 Started · 📂 Needs real files · ⬜ Not started
+
+| Release | # | Feature | Status | Progress |
+| :--- | ---: | :--- | :--- | :--- |
+| **2.2** | | Full QA audit: import, correlation, KPI, areas, rules, exports | ✅ Done | See [CHANGELOG](./CHANGELOG.md) |
+| | | 70 of 72 planned rules | ✅ Done | `LTE-IDL-002` and `NR-TDD-002` remain open |
+| | | Background worker with progress and cancel | ✅ Done | |
+| **2.3** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | |
+| | 3 | Golden parameter audit from an Excel template | ⬜ Not started | |
+| | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
+| | 5 | Automatic tests on GitHub for each change | 🟡 Started | Tests are written, the GitHub workflow is missing |
+| **2.4** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| | 7 | Handover KPIs per neighbour relation | ⬜ Not started | |
+| | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
+| | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | |
+| | 10 | PCI and root sequence proposals, as a report only | ⬜ Not started | |
+| **3.0** | 11 | Huawei, Ericsson and ZTE dumps | ⬜ Not started | |
+| | 12 | On-disk storage for dumps above 300 MB | ⬜ Not started | |
+| | 13 | Drive test and MDT overlay from CSV | ⬜ Not started | |
+| | 14 | Congestion forecast from PRB load | ⬜ Not started | |
 
 ---
 
