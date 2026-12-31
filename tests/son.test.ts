@@ -3,20 +3,9 @@ import assert from 'node:assert/strict';
 import { generateDemoProject } from '../src/demo/generator';
 import { SON_FUNCTIONS, evaluateSonReadiness } from '../src/son/catalog';
 import { runSonFunction } from '../src/son/solvers';
-import { buildSonCsv, buildSonExcelBytes, buildSonRamlPlanXml, detectSonQueueConflicts } from '../src/son/exporters';
+import { buildSonCsv, buildSonExcelBytes, detectSonQueueConflicts } from '../src/son/exporters';
 import { readXlsxBytes } from '../src/ingest/xlsxCodec';
-import type { ProjectState } from '../src/model/types';
-
-function emptyProject(): ProjectState {
-  const now = new Date().toISOString();
-  return {
-    schemaVersion: 2, appVersion: '2.2.0', name: 'Empty', author: 'Test', created: now, modified: now,
-    isDirty: false, resultsStale: false, sites: [], nodes: [], sectors: [], cells: [], relations: [],
-    mos: [], dumps: [], correlations: [], kpiSummaries: [], kpiRawPoints: [], unmatchedKpiRows: [],
-    worstCells: [], problemAreas: [], violations: [], ruleSummaries: [], ruleKpiLinks: [], ruleExceptions: [],
-    paramResolver: [], sources: [], templates: [], userSynonyms: {}, auditLog: [],
-  };
-}
+import { emptyProject } from './helpers';
 
 const faulty = generateDemoProject('faulty', 24);
 
@@ -67,10 +56,11 @@ test('PCI_Reuse LTE reduces injected LTE PCI collisions and mod-3 clashes', () =
 test('PRACH_Optimization_LTE fixes wrap-around root overlaps and undersized Ncs', () => {
   const res = runSonFunction(faulty, 'prach_opt_lte', { reuseDistKm: 3.5, autoUpsizeNcs: true });
   const ov = res.metrics.find((m) => m.label === 'Root Overlaps')!;
-  const ncs = res.metrics.find((m) => m.label === 'Ncs Upsizes')!;
+  const ncs = res.metrics.find((m) => m.label === 'Undersized Ncs')!;
   assert.ok(Number(ov.before) > 0, 'faulty demo should have wrap-around root overlap');
   assert.ok(Number(ov.after) < Number(ov.before), 'optimizer must reduce root overlaps');
   assert.ok(Number(ncs.before) >= 1, 'faulty demo should upsize undersized Ncs');
+  assert.equal(ncs.after, 0);
 });
 
 test('BCCH GFO resolves GSM co-channel and adjacent-channel clashes', () => {
@@ -92,8 +82,8 @@ test('ANR_5G discovers missing EN-DC anchor and generates IPSec delta without se
 
 test('ANR_4G IRAT proposes LTE-WCDMA and LTE-GSM relations', () => {
   const res = runSonFunction(faulty, 'anr_4g_irat', { includeWcdma: true, includeGsm: true });
-  assert.ok(res.changes.some((c) => c.moClass === 'LNHOW'));
-  assert.ok(res.changes.some((c) => c.moClass === 'LNHOG'));
+  assert.ok(res.changes.some((c) => c.moClass === 'LNRELW'));
+  assert.ok(res.changes.some((c) => c.moClass === 'LNRELG'));
 });
 
 test('ANR_4G Cleanup blacklists chronic failing HO pair and flags stale zero-HO pair', () => {
@@ -104,9 +94,9 @@ test('ANR_4G Cleanup blacklists chronic failing HO pair and flags stale zero-HO 
 
 test('MRO LTE flags too-early, too-late, and ping-pong pairs', () => {
   const res = runSonFunction(faulty, 'mro_lte', { maxStepDb: 2, earlyLateThresh: 15, includeInterFreq: true });
-  assert.ok(Number(res.metrics.find((m) => m.label === 'Too-Late Events')!.before) >= 1);
-  assert.ok(Number(res.metrics.find((m) => m.label === 'Too-Early Events')!.before) >= 1);
-  assert.ok(Number(res.metrics.find((m) => m.label === 'Ping-Pong Pairs')!.before) >= 1);
+  assert.ok(Number(res.metrics.find((m) => m.label === 'Too-Late Pairs')!.after) >= 1);
+  assert.ok(Number(res.metrics.find((m) => m.label === 'Too-Early Pairs')!.after) >= 1);
+  assert.ok(Number(res.metrics.find((m) => m.label === 'Ping-Pong Pairs')!.after) >= 1);
 });
 
 test('MLB WCDMA identifies congested 3G carrier on DXB002', () => {
@@ -131,14 +121,14 @@ test('Energy Saving proposes night sleep windows on eligible capacity layers', (
   assert.ok(res.chartData?.kind === 'hourly');
   for (const ch of res.changes) {
     assert.ok(!ch.proposedValue.includes('00:00-00:00'), `invalid wrap window: ${ch.proposedValue}`);
-    assert.match(ch.proposedValue, /SLEEP \d{2}:00-\d{2}:00 UTC \(\d+h\/day\)/);
+    assert.match(ch.proposedValue, /SLEEP \d{2}:00-\d{2}:00 \(\d+h\/day\)/);
   }
-  assert.ok(res.changes.some((c) => c.proposedValue.includes('22:00-06:00 UTC (8h/day)')));
+  assert.ok(res.changes.some((c) => c.proposedValue.includes('22:00-06:00 (8h/day)')));
 });
 
 test('5G Sleeping Cell isolates 1 true sleeping cell and excludes locked + alarmed cells', () => {
   const res = runSonFunction(faulty, 'sleeping_cell_5g', { zeroHours: 3, neighborBusyUsers: 5 });
-  const sleeping = Number(res.metrics.find((m) => m.label === 'Sleeping Cells')!.before);
+  const sleeping = Number(res.metrics.find((m) => m.label === 'Sleeping Cells')!.after);
   const locked = Number(res.metrics.find((m) => m.label === 'Excluded (Lock/Maint)')!.before);
   const alarmed = Number(res.metrics.find((m) => m.label === 'Excluded (Alarmed)')!.before);
   assert.equal(sleeping, 1);
@@ -146,12 +136,9 @@ test('5G Sleeping Cell isolates 1 true sleeping cell and excludes locked + alarm
   assert.equal(alarmed, 1);
 });
 
-test('exporters produce valid Nokia RAML XML, readable multi-sheet XLSX, CSV, and detect queue conflicts', () => {
+test('exporters produce readable multi-sheet XLSX, CSV, and detect queue conflicts', () => {
   const r = runSonFunction(faulty, 'pci_reuse_lte');
   const sample = r.changes.slice(0, 3);
-  const xml = buildSonRamlPlanXml(sample, 'UnitTest');
-  assert.ok(xml.includes('<cmData type="plan"'));
-  assert.ok(xml.includes('rollback:'));
 
   const xlsx = buildSonExcelBytes(sample, { pci_reuse_lte: r }, 'UnitTest');
   const parsed = readXlsxBytes(xlsx, 'test.xlsx');

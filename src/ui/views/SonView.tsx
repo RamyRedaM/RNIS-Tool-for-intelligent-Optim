@@ -4,6 +4,7 @@ import {
   Layers, ListChecks, Map as MapIcon, Play, Search, ShieldCheck,
   SlidersHorizontal, Upload, Zap,
 } from 'lucide-react';
+import type { RnisConfig } from '../../config/defaults';
 import type { Commands } from '../../worker/commands';
 import type {
   ProjectState,
@@ -20,7 +21,9 @@ import {
   ensureSonState,
   evaluateSonReadiness,
 } from '../../son/catalog';
-import { captureBaselineSnapshot } from '../../son/solvers';
+import { captureBaselineSnapshot, resolvePolicy } from '../../son/solvers';
+import { effectiveProject, sonDataKey, sonRunKey } from '../../son/context';
+import { mergeIntoQueue } from '../../son/exporters';
 import { importAlarmFile, importHourlyProfileFile, importNeighborHoFile } from '../../son/importers';
 import { Pager, usePages } from '../components/Pager';
 import type { ViewId } from '../types';
@@ -29,6 +32,7 @@ import { SonQueueDrawer } from './son/SonQueueDrawer';
 
 interface SonViewProps {
   project: ProjectState;
+  config: RnisConfig;
   run: <K extends keyof Commands>(title: string, cmd: K, payload: Parameters<Commands[K]>[0]) => Promise<Awaited<ReturnType<Commands[K]>> | null>;
   onUpdateProject: React.Dispatch<React.SetStateAction<ProjectState>>;
   onNavigate: (view: ViewId) => void;
@@ -68,6 +72,7 @@ const PACK_ICON: Record<SonPackId, React.ComponentType<{ className?: string }>> 
 
 export const SonView: React.FC<SonViewProps> = ({
   project,
+  config,
   run,
   onUpdateProject,
   onNavigate,
@@ -89,12 +94,15 @@ export const SonView: React.FC<SonViewProps> = ({
   const hourlyInputRef = useRef<HTMLInputElement | null>(null);
   const alarmInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Readiness for all 20 functions
+  // Same values as the audit: live dump values first
+  const effCells = useMemo(() => effectiveProject(project, config).cells, [project.cells, config]);
+  // Readiness for all functions
   const readinessMap = useMemo(() => {
     const m = {} as Record<SonFunctionId, ReturnType<typeof evaluateSonReadiness>>;
-    for (const f of SON_FUNCTIONS) m[f.id] = evaluateSonReadiness(project, f.id);
+    for (const f of SON_FUNCTIONS) m[f.id] = evaluateSonReadiness({ ...project, cells: effCells }, f.id);
     return m;
-  }, [project]);
+  }, [project, effCells]);
+  const runKey = useMemo(() => sonRunKey(project, config), [project, config]);
 
   const counts = useMemo(() => {
     let ready = 0, partial = 0, missing = 0;
@@ -127,6 +135,14 @@ export const SonView: React.FC<SonViewProps> = ({
     return { ...defaults, ...(policyDrafts[activeFn.id] ?? {}) };
   }, [activeFn, policyDrafts]);
 
+  // A result stays visible after a change, but says that it no longer matches
+  const staleReason = useMemo(() => {
+    if (!activeFn || !activeRun) return '';
+    if (activeRun.dataKey !== runKey) return 'The network data changed after this run.';
+    const now = resolvePolicy(activeFn.id, currentPolicy).policy;
+    return activeRun.readinessStatus !== 'missing_inputs' && JSON.stringify(now) !== JSON.stringify(activeRun.paramsUsed) ? 'The settings changed after this run.' : '';
+  }, [activeFn, activeRun, runKey, currentPolicy]);
+
   const setPolicyValue = (fnId: SonFunctionId, key: string, val: string | number | boolean) => {
     setPolicyDrafts((prev) => ({ ...prev, [fnId]: { ...(prev[fnId] ?? {}), [key]: val } }));
   };
@@ -137,7 +153,7 @@ export const SonView: React.FC<SonViewProps> = ({
     for (const p of meta.params) defaults[p.key] = p.defaultValue;
     const policy = { ...defaults, ...(policyDrafts[fnId] ?? {}) };
 
-    const result = await run(`SON: ${meta.shortName}`, 'runSon', { project, functionId: fnId, policy });
+    const result = await run(`SON: ${meta.shortName}`, 'runSon', { project, functionId: fnId, policy, config });
     if (!result) return;
     onUpdateProject((prev) => {
       const curSon = ensureSonState(prev);
@@ -176,7 +192,8 @@ export const SonView: React.FC<SonViewProps> = ({
     });
   };
 
-  const bulkSetStatus = (fnId: SonFunctionId, status: SonApprovalStatus) => {
+  const bulkSetStatus = (fnId: SonFunctionId, status: SonApprovalStatus, ids: string[]) => {
+    const pick = new Set(ids);
     onUpdateProject((prev) => {
       const curSon = ensureSonState(prev);
       const r = curSon.runs[fnId];
@@ -186,7 +203,7 @@ export const SonView: React.FC<SonViewProps> = ({
         isDirty: true,
         son: {
           ...curSon,
-          runs: { ...curSon.runs, [fnId]: { ...r, changes: r.changes.map((c) => ({ ...c, approvalStatus: status })) } },
+          runs: { ...curSon.runs, [fnId]: { ...r, changes: r.changes.map((c) => (pick.has(c.id) ? { ...c, approvalStatus: status } : c)) } },
         },
       };
     });
@@ -200,17 +217,16 @@ export const SonView: React.FC<SonViewProps> = ({
       onNotify('Approve at least one change row before queuing.', 'error');
       return;
     }
+    if (staleReason) {
+      onNotify(`${staleReason} Run the function again before you queue its changes.`, 'error');
+      return;
+    }
+    const { added, duplicates } = mergeIntoQueue(son.changeQueue, approved);
     onUpdateProject((prev) => {
       const curSon = ensureSonState(prev);
-      const existingIds = new Set(curSon.changeQueue.map((c) => c.id));
-      const added = approved.filter((c) => !existingIds.has(c.id));
-      return {
-        ...prev,
-        isDirty: true,
-        son: { ...curSon, changeQueue: [...curSon.changeQueue, ...added] },
-      };
+      return { ...prev, isDirty: true, son: { ...curSon, changeQueue: mergeIntoQueue(curSon.changeQueue, approved).queue } };
     });
-    onNotify(`Added ${approved.length} approved change${approved.length === 1 ? '' : 's'} to Change Queue.`);
+    onNotify(`Added ${added} approved change${added === 1 ? '' : 's'} to Change Queue.${duplicates ? ` ${duplicates} were already there.` : ''}`);
   };
 
   const handleCaptureBaseline = () => {
@@ -218,7 +234,7 @@ export const SonView: React.FC<SonViewProps> = ({
       onNotify('Load a CSDB or dump before capturing a baseline snapshot.', 'error');
       return;
     }
-    const snap = captureBaselineSnapshot(project);
+    const snap = captureBaselineSnapshot(project, undefined, config);
     onUpdateProject((prev) => ({
       ...prev,
       isDirty: true,
@@ -297,7 +313,7 @@ export const SonView: React.FC<SonViewProps> = ({
             <p className="text-[12.5px] text-[#6e6e73] dark:text-[#a1a1a6] truncate">
               {activeFn
                 ? `${activeFn.techLabel} · ${activeFn.actionKind} · Offline dry-run plan generator`
-                : 'Self-Organizing Networks — 20 automated planning, ANR, optimization, mobility, energy & healing modules'}
+                : 'Self-Organizing Networks — 20 planning, neighbour, mobility, energy and fault functions'}
             </p>
           </div>
         </div>
@@ -577,11 +593,11 @@ export const SonView: React.FC<SonViewProps> = ({
                       ) : p.type === 'number' ? (
                         <input
                           type="number"
-                          value={Number(val)}
+                          value={typeof val === 'number' && !Number.isFinite(val) ? '' : String(val)}
                           min={p.min}
                           max={p.max}
                           step={p.step}
-                          onChange={(e) => setPolicyValue(activeFn.id, p.key, Number(e.target.value))}
+                          onChange={(e) => setPolicyValue(activeFn.id, p.key, e.target.value)}
                           className="w-full h-9 px-3 rounded-xl bg-[#f5f5f7] dark:bg-[#141416] border border-black/[0.08] dark:border-white/[0.12] text-[12.5px] tabular-nums text-[#1d1d1f] dark:text-[#f5f5f7]"
                         />
                       ) : (
@@ -626,6 +642,11 @@ export const SonView: React.FC<SonViewProps> = ({
               </div>
             ) : (
               <div className="space-y-5">
+                {staleReason && (
+                  <div role="status" className="rounded-2xl p-3.5 border bg-[#ff9f0a]/[0.08] border-[#ff9f0a]/25 text-[12.5px] text-[#8f3f00] dark:text-[#ff9f0a]">
+                    {staleReason} Run the function again.
+                  </div>
+                )}
                 {/* Metrics */}
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                   {activeRun.metrics.map((m) => (
@@ -634,7 +655,7 @@ export const SonView: React.FC<SonViewProps> = ({
                       <div className="mt-1 flex items-baseline gap-2 tabular-nums">
                         <span className="text-[22px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">{m.after}</span>
                         {m.before !== m.after && (
-                          <span className="text-[11.5px] text-[#86868b]">was {m.before}</span>
+                          <span className="text-[11.5px] text-[#86868b]">{m.delta ? `was ${m.before}` : ''}</span>
                         )}
                       </div>
                       {m.delta && (
@@ -649,7 +670,7 @@ export const SonView: React.FC<SonViewProps> = ({
                 {/* Notes */}
                 {activeRun.notes.length > 0 && (
                   <div className="text-[12px] text-[#515154] dark:text-[#a1a1a6] px-1">
-                    {activeRun.notes.join(' · ')}
+                    {activeRun.notes.join(' ')}
                   </div>
                 )}
 
@@ -690,11 +711,11 @@ export const SonView: React.FC<SonViewProps> = ({
                       />
                       <button
                         type="button"
-                        disabled={!activeRun.changes.length}
-                        onClick={() => bulkSetStatus(activeFn.id, 'approved')}
+                        disabled={!filteredChanges.length}
+                        onClick={() => bulkSetStatus(activeFn.id, 'approved', filteredChanges.map((c) => c.id))}
                         className="h-7.5 px-3 rounded-full bg-black/[0.06] hover:bg-black/[0.1] dark:bg-white/[0.1] text-[11.5px] font-medium disabled:opacity-40 cursor-pointer"
                       >
-                        Approve All
+                        {filteredChanges.length === activeRun.changes.length ? 'Approve All' : `Approve Shown (${filteredChanges.length})`}
                       </button>
                       <button
                         type="button"
@@ -710,7 +731,7 @@ export const SonView: React.FC<SonViewProps> = ({
                   {pager.rows.length === 0 ? (
                     <div className="p-8 text-center text-[12.5px] text-[#6e6e73] dark:text-[#a1a1a6]">
                       {activeRun.changes.length === 0
-                        ? 'No changes needed — this module found zero actionable issues with the current policy.'
+                        ? 'No problem found in the evaluated data. Read the notes above for what was not evaluated.'
                         : 'No change rows match the current filter.'}
                     </div>
                   ) : (
@@ -746,6 +767,7 @@ export const SonView: React.FC<SonViewProps> = ({
                               </td>
                               <td className="py-2.5 px-3 align-top font-mono text-[11px] text-[#515154] dark:text-[#a1a1a6]">
                                 {c.moClass}.{c.parameter}
+                                <div title={c.planBlock ?? c.plan?.dn} className="mt-0.5 font-sans text-[10.5px] text-[#6e6e73]">{c.plan ? 'In plan XML' : 'Excel and CSV only'}</div>
                               </td>
                               <td className="py-2.5 px-3 align-top tabular-nums max-w-[260px]">
                                 <span className="text-[#86868b]">{c.previousValue}</span>
@@ -797,6 +819,7 @@ export const SonView: React.FC<SonViewProps> = ({
         open={queueOpen}
         onClose={() => setQueueOpen(false)}
         projectName={project.name}
+        dataKey={queueOpen ? sonDataKey(project, config) : ''}
         queue={son.changeQueue}
         runs={son.runs}
         onRemoveItem={(id) => onUpdateProject((prev) => ({

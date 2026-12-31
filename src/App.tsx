@@ -573,6 +573,7 @@ export default function App() {
           {activeView === 'son' && (
             <SonView
               project={project}
+              config={config}
               run={run}
               onUpdateProject={setProject}
               onNavigate={setActiveView}

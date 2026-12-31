@@ -114,9 +114,9 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'Automatic Site Creation (ASC)',
     shortName: 'ASC',
     techLabel: '2G / 3G / 4G / 5G',
-    description: 'Allocates conflict-free MRBTS, eNB/gNB/WBTS/BSC IDs, TAC/LAC, VLAN/IP subnets, and initial radio codes from templates.',
-    actionKind: 'Site Build Plan XML + CIQ',
-    requiredSummary: ['Site coordinates or template pool', 'Existing inventory (for conflict-free IDs)'],
+    description: 'Drafts a new site: node IDs that are not in use, plus PCI, PSC, BCCH and root sequences that are free within 4 km. Carrier and area code follow the nearest cell. IP and VLAN stay open.',
+    actionKind: 'Site Draft',
+    requiredSummary: ['Site code and coordinates', 'Existing inventory'],
     params: [
       { key: 'siteCode', label: 'New Site Code', type: 'text', defaultValue: 'DXB099', hint: 'Unique site identifier' },
       { key: 'lat', label: 'Latitude', type: 'number', defaultValue: 25.215, min: -90, max: 90, step: 0.0001 },
@@ -134,11 +134,11 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'eNB Auto Planning',
     shortName: 'eNB Auto Plan',
     techLabel: '4G LTE',
-    description: 'Initial eNB PCI (0–503) and PRACH root sequence (0–837) planning while locking existing live neighboring cells.',
+    description: 'Plans PCI and PRACH root sequences for the chosen LTE sites. All other cells stay as they are and are respected.',
     actionKind: 'Initial PCI/PRACH Plan',
     requiredSummary: ['4G LTE cells with EARFCN & coordinates'],
     params: [
-      { key: 'targetFilter', label: 'Site Code Filter (blank = newest 3)', type: 'text', defaultValue: '', hint: 'Comma-separated site codes to replan' },
+      { key: 'targetFilter', label: 'Site Codes (blank = last 3 in the inventory)', type: 'text', defaultValue: '', hint: 'Comma-separated site codes to replan' },
       { key: 'reuseDistKm', label: 'Min Reuse Distance', type: 'number', defaultValue: 3.5, min: 0.5, max: 20, step: 0.5, unit: 'km' },
       { key: 'enforceMod3', label: 'Enforce PCI mod 3', type: 'boolean', defaultValue: true },
     ],
@@ -149,11 +149,11 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'gNB Auto Planning',
     shortName: 'gNB Auto Plan',
     techLabel: '5G NR',
-    description: 'Initial gNB NR PCI (0–1007) and PRACH root sequence optimization while protecting live neighbor gNBs.',
+    description: 'Plans PCI and PRACH root sequences for the chosen 5G sites. All other cells stay as they are and are respected.',
     actionKind: 'Initial gNB Plan',
     requiredSummary: ['5G NR cells with SSB/ARFCN & coordinates'],
     params: [
-      { key: 'targetFilter', label: 'Site Code Filter (blank = newest 3)', type: 'text', defaultValue: '' },
+      { key: 'targetFilter', label: 'Site Codes (blank = last 3 in the inventory)', type: 'text', defaultValue: '' },
       { key: 'reuseDistKm', label: 'Min Reuse Distance', type: 'number', defaultValue: 3.5, min: 0.5, max: 20, step: 0.5, unit: 'km' },
       { key: 'enforceMod3', label: 'Enforce PCI mod 3', type: 'boolean', defaultValue: true },
     ],
@@ -164,7 +164,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'New Cell Detection and Orchestration (NCDO)',
     shortName: 'NCDO',
     techLabel: '2G / 3G / 4G / 5G',
-    description: 'Detects newly added or changed cells against a baseline snapshot and builds a multi-RAT orchestration checklist.',
+    description: 'Compares the inventory with a saved baseline and lists new, changed and removed cells with their tasks.',
     actionKind: 'Orchestration Checklist',
     requiredSummary: ['Current cell inventory', 'Baseline snapshot (previous dump/CSDB)'],
     params: [
@@ -180,7 +180,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'ANR (Automatic Neighbor Relation)',
     shortName: 'ANR',
     techLabel: '2G / 3G / 4G / 5G',
-    description: 'Synthesizes missing intra-RAT and reciprocal neighbor relations ranked by facing geometry, ISD reach, and HO volume.',
+    description: 'Finds one-way relations and cells of the same band that face each other without a relation. The nearest pairs come first.',
     actionKind: 'Neighbor Add Plan',
     requiredSummary: ['Cells with coordinates & azimuth', 'Existing relations'],
     params: [
@@ -195,12 +195,12 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'ANR_5G (C_ANR & IPSec configuration)',
     shortName: 'ANR_5G + IPSec',
     techLabel: 'LTE-NR / NR-NR',
-    description: 'Creates missing EN-DC (LTE-NR) and NR-NR relations and generates X2/Xn endpoint plus IPSec tunnel config scripts.',
-    actionKind: 'C_ANR & IPSec XML',
-    requiredSummary: ['4G & 5G cells', 'Transport/IPSec links (or auto-allocate from pool)'],
+    description: 'Finds 5G cells without an LTE anchor or without 5G neighbours, and lists nodes without IPsec in the loaded data.',
+    actionKind: 'Neighbour and IPsec List',
+    requiredSummary: ['4G & 5G cells', 'IPsec objects from the dump (optional)'],
     params: [
       { key: 'maxDistKm', label: 'Max Relation Distance', type: 'number', defaultValue: 2.5, min: 0.5, max: 10, step: 0.2, unit: 'km' },
-      { key: 'enableIpsec', label: 'Generate IPSec Tunnel Config', type: 'boolean', defaultValue: true },
+      { key: 'enableIpsec', label: 'List Nodes Without IPsec', type: 'boolean', defaultValue: true },
       { key: 'ikeProfile', label: 'IKE / IPSec Profile Name', type: 'text', defaultValue: 'IKEv2_5G_CORP' },
     ],
   },
@@ -214,8 +214,8 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     actionKind: 'IRAT ADJ Plan',
     requiredSummary: ['4G LTE cells', '3G UMTS and/or 2G GSM cells with coordinates'],
     params: [
-      { key: 'includeWcdma', label: 'Include LTE-WCDMA (LNHOW)', type: 'boolean', defaultValue: true },
-      { key: 'includeGsm', label: 'Include LTE-GSM (LNHOG)', type: 'boolean', defaultValue: true },
+      { key: 'includeWcdma', label: 'Include LTE-WCDMA (LNRELW)', type: 'boolean', defaultValue: true },
+      { key: 'includeGsm', label: 'Include LTE-GSM (LNRELG)', type: 'boolean', defaultValue: true },
       { key: 'maxDistKm', label: 'Max IRAT Distance', type: 'number', defaultValue: 2.2, min: 0.3, max: 10, step: 0.2, unit: 'km' },
     ],
   },
@@ -226,7 +226,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     shortName: 'ANR_4G Cleanup',
     techLabel: 'LTE-LTE',
     description: 'Identifies zero-HO stale relations, ultra-far overshooters, and chronically failing pairs for safe blacklisting or deletion.',
-    actionKind: 'Blacklist / Cleanup XML',
+    actionKind: 'Blacklist / Cleanup Plan',
     requiredSummary: ['LTE-LTE relations (LNREL)', 'Per-neighbor HO matrix (recommended)'],
     params: [
       { key: 'noHoDays', label: 'Stale No-HO Window', type: 'number', defaultValue: 14, min: 3, max: 90, step: 1, unit: 'days' },
@@ -243,13 +243,13 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'PCI_Reuse Optimization',
     shortName: 'PCI Reuse (All)',
     techLabel: '3G / 4G / 5G',
-    description: 'Multi-RAT graph-coloring optimizer minimizing PCI/PSC collisions, confusion, and mod-3 clashes with minimal retunes.',
+    description: 'Removes PCI and PSC collisions, confusion and mod 3 clashes. Only cells with a conflict are changed.',
     actionKind: 'PCI/PSC Retune Plan',
     requiredSummary: ['Cells with PCI/PSC, carrier & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Target Reuse Distance', type: 'number', defaultValue: 4.0, min: 1, max: 20, step: 0.5, unit: 'km' },
       { key: 'enforceMod3', label: 'Avoid Co-sited mod 3', type: 'boolean', defaultValue: true },
-      { key: 'maxRetunes', label: 'Max Retunes', type: 'number', defaultValue: 60, min: 5, max: 500, step: 5 },
+      { key: 'maxRetunes', label: 'Max Retunes', type: 'number', defaultValue: 60, min: 1, max: 5000, step: 1 },
     ],
   },
   {
@@ -258,13 +258,14 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'PCI_Optimization_5G',
     shortName: 'PCI Opt 5G',
     techLabel: '5G NR',
-    description: 'Dedicated NR PCI optimizer (0–1007) resolving collision, confusion, mod-3, mod-4 (PBCH DM-RS), and mod-30 conflicts.',
-    actionKind: 'NR PCI Plan XML',
+    description: '5G PCI planning (0 to 1007): collision, confusion, mod 3 and mod 4. Mod 30 breaks ties.',
+    actionKind: 'NR PCI Plan',
     requiredSummary: ['5G NR cells with PCI, SSB/ARFCN & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Target Reuse Distance', type: 'number', defaultValue: 4.0, min: 1, max: 20, step: 0.5, unit: 'km' },
       { key: 'enforceMod3', label: 'Avoid mod 3 Clashes', type: 'boolean', defaultValue: true },
       { key: 'enforceMod4', label: 'Prefer mod 4 Separation', type: 'boolean', defaultValue: true },
+      { key: 'maxRetunes', label: 'Max Retunes', type: 'number', defaultValue: 60, min: 1, max: 5000, step: 1 },
     ],
   },
   {
@@ -273,13 +274,14 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'PCI_Reuse LTE',
     shortName: 'PCI Reuse LTE',
     techLabel: '4G LTE',
-    description: 'Dedicated LTE PCI optimizer (0–503) honoring sector-group locks, mod-3/mod-6 separation, and minimal retune budget.',
-    actionKind: 'LTE PCI Plan XML',
+    description: 'LTE PCI planning (0 to 503): collision, confusion, mod 3 and, if chosen, mod 6.',
+    actionKind: 'LTE PCI Plan',
     requiredSummary: ['4G LTE cells with PCI, EARFCN & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Target Reuse Distance', type: 'number', defaultValue: 4.0, min: 1, max: 20, step: 0.5, unit: 'km' },
       { key: 'enforceMod3', label: 'Avoid mod 3 Clashes', type: 'boolean', defaultValue: true },
-      { key: 'enforceMod6', label: 'Avoid mod 6 (1-port)', type: 'boolean', defaultValue: false },
+      { key: 'enforceMod6', label: 'Avoid mod 6 (sites with 4+ sectors)', type: 'boolean', defaultValue: false },
+      { key: 'maxRetunes', label: 'Max Retunes', type: 'number', defaultValue: 60, min: 1, max: 5000, step: 1 },
     ],
   },
   {
@@ -302,8 +304,8 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'PRACH_Optimization_5G',
     shortName: 'PRACH Opt 5G',
     techLabel: '5G NR',
-    description: 'Dedicated NR PRACH RSI and zeroCorrelationZoneConfig optimizer respecting sequence length (839/139) and wrap-around.',
-    actionKind: 'NR PRACH Plan XML',
+    description: '5G root sequence and zero correlation zone planning for sequence lengths 839 and 139.',
+    actionKind: 'NR PRACH Plan',
     requiredSummary: ['5G NR cells with RSI, ZCZC & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Min Root Reuse Distance', type: 'number', defaultValue: 3.5, min: 1, max: 15, step: 0.5, unit: 'km' },
@@ -316,8 +318,8 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'PRACH_Optimization_LTE',
     shortName: 'PRACH Opt LTE',
     techLabel: '4G LTE',
-    description: 'Dedicated LTE PRACH optimizer enforcing mod-838 guard roots, high-speed flag parity, and cell-range Ncs sizing.',
-    actionKind: 'LTE PRACH Plan XML',
+    description: 'LTE root sequence planning modulo 838, with a cyclic shift that fits the planned cell radius. High-speed cells are left out.',
+    actionKind: 'LTE PRACH Plan',
     requiredSummary: ['4G LTE cells with RSI, ZCZC & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Min Root Reuse Distance', type: 'number', defaultValue: 3.5, min: 1, max: 15, step: 0.5, unit: 'km' },
@@ -330,12 +332,13 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'BCCH Frequency Reuse Optimization (GFO)',
     shortName: 'BCCH (GFO)',
     techLabel: '2G GSM',
-    description: 'Eliminates co-channel and adjacent-channel (±1 ARFCN) BCCH clashes and BSIC collisions across GSM900/DCS1800.',
+    description: 'Removes co-channel and adjacent BCCH clashes and cells with the same BCCH and BSIC.',
     actionKind: 'GSM BCCH / BSIC Plan',
     requiredSummary: ['2G GSM cells with BCCH, BSIC & coordinates'],
     params: [
       { key: 'reuseDistKm', label: 'Min Co-Channel Distance', type: 'number', defaultValue: 3.0, min: 0.5, max: 15, step: 0.5, unit: 'km' },
       { key: 'avoidAdjacent', label: 'Avoid Adjacent ARFCN (±1)', type: 'boolean', defaultValue: true },
+      { key: 'allowedArfcn', label: 'Allowed BCCH Channels (blank = already in use)', type: 'text', defaultValue: '', hint: 'For example 1-20, 45' },
     ],
   },
 
@@ -346,7 +349,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'Mobility Robustness Optimization (MRO Intra-Inter Frequency LTE)',
     shortName: 'MRO LTE',
     techLabel: '4G LTE',
-    description: 'Diagnoses too-early, too-late, wrong-cell, and ping-pong handovers and tunes A3/TTT/CIO/A5 within safe guardrails.',
+    description: 'Finds pairs with too-early, too-late or ping-pong handovers and proposes one small step for offset, hysteresis or threshold.',
     actionKind: 'MRO Parameter Plan',
     requiredSummary: ['4G LTE cells with mobility params', 'Neighbor HO stats (early/late/ping-pong)'],
     params: [
@@ -361,12 +364,13 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'Load Balancing (MLB WCDMA)',
     shortName: 'MLB WCDMA',
     techLabel: '3G UMTS',
-    description: 'Detects congested WCDMA carriers adjacent to lightly loaded co-sector carriers and tunes offload offsets.',
+    description: 'Finds 3G cells that are overloaded in their busiest hours and a co-sector 3G or LTE cell with free capacity.',
     actionKind: 'WCDMA Offload Plan',
     requiredSummary: ['3G UMTS cells', 'Hourly load profile (RTWP, DL power, code util)'],
     params: [
       { key: 'highLoadPct', label: 'Congestion Threshold', type: 'number', defaultValue: 75, min: 50, max: 95, step: 5, unit: '%' },
       { key: 'lowLoadPct', label: 'Target Headroom Load', type: 'number', defaultValue: 45, min: 10, max: 70, step: 5, unit: '%' },
+      { key: 'maxRtwpDbm', label: 'Uplink Noise Limit (RTWP)', type: 'number', defaultValue: -94, min: -105, max: -75, step: 1, unit: 'dBm' },
     ],
   },
 
@@ -377,7 +381,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'Crossed Antenna Detection (CAD)',
     shortName: 'CAD',
     techLabel: '2G / 3G / 4G',
-    description: 'Scores all sector azimuth permutations against the actual neighbor HO matrix to pinpoint swapped feeders.',
+    description: 'Compares handover directions with the sector azimuths to find crossed feeders on sites with three sectors.',
     actionKind: 'Swapped Feeder Report',
     requiredSummary: ['Cells with coordinates & azimuth', 'Per-neighbor HO attempt matrix'],
     params: [
@@ -391,7 +395,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: 'Energy Saving Management',
     shortName: 'Energy Saving',
     techLabel: '4G / 5G',
-    description: 'Finds low-traffic capacity layers safe to sleep without overloading the co-sector coverage anchor.',
+    description: 'Finds hours in which a capacity layer can sleep without overloading the lowest LTE layer of the sector.',
     actionKind: 'Sleep / Wake Schedule',
     requiredSummary: ['4G/5G co-sited layers', 'Multi-day hourly PRB/RRC load profiles'],
     params: [
@@ -406,7 +410,7 @@ export const SON_FUNCTIONS: SonFunctionMeta[] = [
     name: '5G Sleeping Cell Detection and Resolution',
     shortName: '5G Sleeping Cell',
     techLabel: '5G NR',
-    description: 'Isolates silent unlocked 5G cells from planned locks/outages using traffic drops vs. neighbor activity, with reset playbooks.',
+    description: 'Finds unlocked 5G cells without traffic while LTE in the same sector is busy. Locked cells and cells with alarms are left out.',
     actionKind: 'Self-Healing Playbook',
     requiredSummary: ['5G NR cells', 'Hourly RRC/SgNB/traffic profiles (+ optional alarms)'],
     params: [
@@ -435,18 +439,14 @@ export function evaluateSonReadiness(project: ProjectState, fnId: SonFunctionId)
   const located = project.cells.filter((c) => c.lat !== null && c.lon !== null).length;
   const relLte = project.relations.filter((r) => r.type === 'LNREL').length;
   const hasHoStats = son.neighborHoStats.length > 0;
-  const hasHourly4g5g = son.hourlyProfiles.some((p) => {
-    const c = project.cells.find((x) => x.cellKey === p.cellKey);
-    return c && (c.tech === '4G' || c.tech === '5G');
-  });
-  const hasHourly5g = son.hourlyProfiles.some((p) => {
-    const c = project.cells.find((x) => x.cellKey === p.cellKey);
-    return c && c.tech === '5G';
-  });
-  const hasHourly3g = son.hourlyProfiles.some((p) => {
-    const c = project.cells.find((x) => x.cellKey === p.cellKey);
-    return c && c.tech === '3G' && p.dlPowerPct !== undefined;
-  });
+  const techOf = new Map(project.cells.map((c) => [c.cellKey, c.tech]));
+  let hasHourly4g5g = false, hasHourly5g = false, hasHourly3g = false;
+  for (const h of son.hourlyProfiles) {
+    const t = techOf.get(h.cellKey);
+    if ((t === '4G' || t === '5G') && h.prbDlPct != null) hasHourly4g5g = true;
+    if (t === '5G' && (h.sgnbUsers ?? h.rrcUsers ?? h.trafficMb) != null) hasHourly5g = true;
+    if (t === '3G' && (h.dlPowerPct ?? h.codeUtilPct ?? h.rtwpDbm) != null) hasHourly3g = true;
+  }
 
   const missing: string[] = [];
   const available: string[] = [];
@@ -456,8 +456,7 @@ export function evaluateSonReadiness(project: ProjectState, fnId: SonFunctionId)
 
   switch (fnId) {
     case 'asc':
-      check(Boolean(son.ascPool), 'ASC allocation pool configured', 'Configure ASC IP/VLAN/TAC/ID pool');
-      if (project.cells.length > 0) available.push(`${project.cells.length} existing cells checked for ID conflicts`);
+            if (project.cells.length > 0) available.push(`${project.cells.length} existing cells checked for ID conflicts`);
       return { status: missing.length ? 'missing_inputs' : 'ready', missing, available };
     case 'enb_auto_plan':
     case 'pci_reuse_lte':
@@ -535,8 +534,9 @@ export function evaluateSonReadiness(project: ProjectState, fnId: SonFunctionId)
       break;
   }
 
+  // A function without a required input must not run, even if other inputs are there
   return {
-    status: missing.length === 0 ? 'ready' : available.length > 0 ? 'partial' : 'missing_inputs',
+    status: missing.length === 0 ? 'ready' : 'missing_inputs',
     missing,
     available,
   };

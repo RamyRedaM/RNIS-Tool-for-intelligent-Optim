@@ -169,7 +169,7 @@ export const ExportCentreView: React.FC<ExportCentreViewProps> = ({ project, con
     <div className="p-6 max-w-5xl mx-auto space-y-5">
       <div>
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Export Centre</h1>
-        <p className="text-xs text-slate-500">Reports only. The tool never creates configuration scripts for the live network.</p>
+        <p className="text-xs text-slate-500">Reports and project files. Draft parameter plans are exported from the SON change queue, only for changes you approved. The tool never connects to the live network.</p>
       </div>
 
       {project.resultsStale && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">Data or settings changed after the last calculation. Press Recalculate in the top bar before you export.</div>}

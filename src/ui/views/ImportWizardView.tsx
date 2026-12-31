@@ -25,7 +25,7 @@ interface ImportWizardViewProps {
 const CANONICAL_FIELDS = [
   'siteCode', 'siteName', 'mrbtsId', 'wbtsId', 'enbId', 'gnbId', 'rncId', 'cellName', 'localCellId', 'sectorId',
   'tech', 'band', 'carrierLabel', 'lat', 'lon', 'azimuthDeg', 'mechTiltDeg', 'elecTiltDeg', 'totalTiltDeg', 'heightAglM',
-  'antennaModel', 'beamwidthDeg', 'pci', 'earfcnDl', 'dlBwMHz', 'tac', 'rsi', 'zczc', 'pMaxDbm', 'plannedRadiusKm', 'taP95Km', 'region', 'cluster', 'city', 'siteType', 'adminState',
+  'antennaModel', 'beamwidthDeg', 'pci', 'earfcnDl', 'dlBwMHz', 'tac', 'rsi', 'zczc', 'bsic', 'pMaxDbm', 'plannedRadiusKm', 'taP95Km', 'region', 'cluster', 'city', 'siteType', 'adminState',
 ];
 
 interface CsdbFile {

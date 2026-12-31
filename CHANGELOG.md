@@ -9,6 +9,47 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.3.0] - 2026-12-31
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.3.0.html`
+
+First documented release of the SON screen (20 functions), after an audit of every function and setting. Run SON functions again in projects saved with an earlier build.
+
+### Added
+- SON screen with approval, change queue, and export to plan XML, rollback XML, Excel and CSV.
+- 2G cells in the site database import, with BCCH, BSIC and LAC.
+- Result marked as old when the data or the settings change after a run.
+- 27 automated tests for SON, and SON in the browser audit.
+
+### Fixed: plan file
+- **The plan XML used internal cell keys as object addresses, and texts such as "3 dB" as values.** It now contains only objects from the loaded dump, with real distName, class, version and raw value. Do not use plan files from earlier builds.
+- Text with two hyphens made the XML invalid.
+- Contradicting changes to one relation were not detected, and the same change could be queued twice.
+
+### Fixed: results
+- All functions used the site database values instead of the live dump values.
+- Without their input data, five functions reported "0 problems" and the baseline comparison crashed.
+- "After" figures were fixed to 0. They are now measured again on the planned network.
+- Automatic planning ignored the root sequences of live cells.
+- Mobility tuning used the A3 offset, or an assumed value, as the current neighbour offset.
+- Missing values were replaced: cyclic shift 8, handover success 100%, RTWP -102 dBm, anchor load 0%, no users.
+- Neighbour functions stopped silently at 120, 40, 30 and 20 results, and added only one direction.
+- Cleanup proposed deletion of far relations without handover statistics.
+- BCCH planning proposed channels the operator may not own. It now uses channels in use, or your own list. BSIC is checked.
+- Energy saving counted the free capacity of one anchor several times and ignored bandwidth.
+- Load balancing never checked whether the target has free capacity.
+- Site drafts and IPsec proposals contained invented IP addresses, area codes and carriers.
+- Baseline comparison ignored root sequence, area code and removed cells.
+- Feed files: "Too Late" could be read as the target cell and "Site Code" as code usage. Cleared alarms counted as active, and several days of one relation were not added up.
+- PCI and PRACH planning now handle 60,000 cells.
+
+### Fixed: other
+- `bun.lock` did not match `package.json`, so a strict install failed.
+- The Export Centre said that the tool never creates plan files.
+- `releases/RNIS-v2.2.0.html` is again the file of the 2.2.0 release. It had been overwritten by a later build.
+
+---
+
 ## [v2.2.0] - 2026-12-31
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.2.0.html`

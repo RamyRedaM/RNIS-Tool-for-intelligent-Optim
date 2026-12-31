@@ -11,7 +11,7 @@ import { sha256Hex } from './security';
  */
 
 export const RNIS_SCHEMA_VERSION = 2;
-export const RNIS_APP_VERSION = '2.2.0';
+export const RNIS_APP_VERSION = '2.3.0';
 
 interface ProjectManifest {
   schemaVersion: number;
