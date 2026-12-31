@@ -100,6 +100,7 @@ function bandLabel(raw: string, tech: Tech, carrier: number | null, config: Rnis
   if (carrier !== null) {
     if (tech === '4G') return earfcnToFreqMHz(carrier, config.bands.lte)?.band ?? 'Unknown';
     if (tech === '5G') return nrArfcnCandidateBands(carrier, config.bands.nr).map(b => b.band).join('/') || 'Unknown';
+    if (tech === '2G') return carrier >= 512 && carrier <= 885 ? 'DCS1800' : carrier <= 124 || (carrier >= 975 && carrier <= 1023) ? 'GSM900' : 'Unknown';
     if (tech === '3G') return config.bands.umts.find(b => carrier >= b.uarfcnDlMin && carrier <= b.uarfcnDlMax)?.band ?? 'Unknown';
   }
   return 'Unknown';
@@ -230,12 +231,17 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
     const ucid = rncId ? computeUtranCellId(rncId, lcr) : NaN;
     const umts: UmtsParams | undefined = tech === '3G' ? { psc: pci, uarfcnDl: carrier, lac: tac, cid: /^\d+$/.test(lcr) ? lcr : undefined, rncId: rncId || undefined, utranCellId: Number.isFinite(ucid) ? String(ucid) : undefined } : undefined;
 
+    // BSIC is written as NCC and BCC, for example 25 or 2-5
+    const bsic = /^([0-7])\D?([0-7])$/.exec(val('bsic').padStart(val('bsic') ? 2 : 0, '0'));
+    if (tech === '2G' && val('bsic') && !bsic) { bad.value++; note(rowNo, 'BAD_NUMBER', `bsic: "${val('bsic')}" is not a valid BSIC (two digits from 0 to 7).`, val('bsic')); }
+    const gsm: Cell['gsm'] = tech === '2G' ? { bcch: carrier, bsicNcc: bsic ? +bsic[1] : null, bsicBcc: bsic ? +bsic[2] : null, lac: tac, ci: /^\d+$/.test(lcr) ? lcr : null, bscId: rncId || undefined, band } : undefined;
+
     const next: Cell = {
       cellKey, nodeKey, siteKey: site.siteKey, sectorKey, tech, cellName, localCellId: /^(N:|.*-)/.test(lcr) && !val('localCellId') ? '' : lcr, band, carrierLabel: val('carrierLabel') || band,
       adminState: normalizeState(val('adminState')), operState: 'Unknown', plmnList: [], azimuthDeg: az.azimuthDeg, isOmni: az.isOmni, isIndoor: type.isIndoor, beamwidthDeg: beam,
       mechTiltDeg: normalizeTilt(val('mechTiltDeg'), stage.flipTilt), elecTiltDeg: normalizeTilt(val('elecTiltDeg'), stage.flipTilt), totalTiltDeg: normalizeTilt(val('totalTiltDeg'), stage.flipTilt),
       heightAglM: numOf('heightAglM'), antennaModel: val('antennaModel'), mrbtsId: mrbtsId || undefined, wbtsId: wbtsId || undefined, siteCode: site.siteCode, lat: site.lat, lon: site.lon,
-      cluster: site.cluster, region: site.region, city: site.city, siteType: site.siteType, source: 'csdb', taP95Km, lte, nr, umts,
+      cluster: site.cluster, region: site.region, city: site.city, siteType: site.siteType, source: 'csdb', taP95Km, lte, nr, umts, gsm,
       provenance: { csdb: { file: stage.fileName, sheet: stage.sheetName, row: rowNo, importVersion } },
     };
     const at = cellIdx.get(cellKey);
@@ -247,7 +253,7 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
         ...old, ...defined(next), azimuthDeg: col.has('azimuthDeg') ? next.azimuthDeg : old.azimuthDeg, isOmni: col.has('azimuthDeg') ? next.isOmni : old.isOmni,
         adminState: next.adminState === 'Unknown' ? old.adminState : next.adminState, band: next.band === 'Unknown' ? old.band : next.band,
         // Fields missing from this file keep their earlier values
-        lte: next.lte ? { ...old.lte, ...defined(next.lte) } : old.lte, nr: next.nr ? { ...old.nr, ...defined(next.nr) } : old.nr, umts: next.umts ? { ...old.umts, ...defined(next.umts) } : old.umts,
+        lte: next.lte ? { ...old.lte, ...defined(next.lte) } : old.lte, nr: next.nr ? { ...old.nr, ...defined(next.nr) } : old.nr, umts: next.umts ? { ...old.umts, ...defined(next.umts) } : old.umts, gsm: next.gsm ? { ...old.gsm, ...defined(next.gsm) } : old.gsm,
         source: old.source === 'dump' || old.source === 'both' ? 'both' : 'csdb', provenance: { ...old.provenance, ...next.provenance },
       };
     }
@@ -430,7 +436,7 @@ export function auditCells(cells: Cell[], config: RnisConfig): Cell[] {
   return cells.map(c => {
     if (!c.dumpLogical) return c;
     const kept = new Set(c.keptCsdbKeys ?? []);
-    return { ...c, lte: mix(c.lte, c.dumpLogical.lte, kept), nr: mix(c.nr, c.dumpLogical.nr, kept), umts: mix(c.umts, c.dumpLogical.umts, kept) };
+    return { ...c, lte: mix(c.lte, c.dumpLogical.lte, kept), nr: mix(c.nr, c.dumpLogical.nr, kept), umts: mix(c.umts, c.dumpLogical.umts, kept), gsm: mix(c.gsm, c.dumpLogical.gsm, kept) };
   });
 }
 

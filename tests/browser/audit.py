@@ -83,8 +83,8 @@ with sync_playwright() as p:
 
     # ---- Demo, all screens, both themes
     pg = fresh(); pg.get_by_role('button', name='Load Faulty Demo').click(); pg.wait_for_timeout(1500)
-    home = text(pg); check('Demo loaded', '48 / 721' in home, home[:400]); shot(pg, 'home')
-    for s in ['Home', 'Import Wizard', 'Inventory', 'Dump Explorer', 'Correlation', 'KPI Analytics', 'Problem Areas', 'Rule Audit', 'Sites Map', 'Site 360', 'Export Centre', 'Settings', 'Help & Self-Test']:
+    home = text(pg); check('Demo loaded', '48 / 757' in home, home[:400]); shot(pg, 'home')
+    for s in ['Home', 'Import Wizard', 'Inventory', 'Dump Explorer', 'Correlation', 'KPI Analytics', 'Problem Areas', 'Rule Audit', 'SON', 'Sites Map', 'Site 360', 'Export Centre', 'Settings', 'Help & Self-Test']:
         nav(pg, s); check(f'Screen opens: {s}', len(text(pg)) > 60)
     pg.get_by_role('button', name=re.compile('Self-Test \\(')).click(); pg.wait_for_timeout(300); check('Built-in self-test passes', '26 / 26 passed' in text(pg))
     # search and inventory
@@ -156,7 +156,30 @@ with sync_playwright() as p:
     pg.get_by_placeholder('Optional password').fill('secret'); f = download(pg, lambda: pg.get_by_role('button', name='Save .rnisproj').click()); idle(pg); check('Encrypted project', open(f, 'rb').read(8) == b'RNISENC1')
     pg.evaluate('delete window.showSaveFilePicker'); f = download(pg, lambda: pg.locator('header').get_by_role('button', name='Save project file').click()); check('Top bar Save keeps the encryption', open(f, 'rb').read(8) == b'RNISENC1')
     x = fresh(); x.set_input_files('input[accept=".rnisproj,.zip"]', f); x.wait_for_timeout(300); x.get_by_placeholder('Project password').fill('bad'); x.get_by_role('button', name='Unlock').click(); x.wait_for_timeout(1500); check('Wrong password is refused', 'Invalid password' in x.inner_text('body'))
-    x.get_by_placeholder('Project password').fill('secret'); x.get_by_role('button', name='Unlock').click(); x.wait_for_timeout(2000); check('Right password opens the project', count(x, 'Inventory') == 721, side(x)); x.context.close()
+    x.get_by_placeholder('Project password').fill('secret'); x.get_by_role('button', name='Unlock').click(); x.wait_for_timeout(2000); check('Right password opens the project', count(x, 'Inventory') == 757, side(x)); x.context.close()
+    # ---- SON: every function, queue, plan file, feeds
+    s = fresh(); s.get_by_role('button', name='Load Faulty Demo').click(); s.wait_for_timeout(1500); nav(s, 'SON'); s.evaluate('delete window.showSaveFilePicker'); shot(s, 'son_hub')
+    cards = s.locator('[data-testid=son-function-grid] button'); names = [cards.nth(i).locator('h2').inner_text() for i in range(cards.count())]; check('SON hub shows 20 functions, all ready', len(names) == 20 and '20 / 20' in text(s), text(s)[:300])
+    for n in names:
+        s.locator('[data-testid=son-function-grid] button').filter(has=s.get_by_role('heading', name=n, exact=True)).click()
+        s.get_by_role('button', name=re.compile('^Run ')).click(); idle(s); s.wait_for_timeout(120); body = text(s)
+        check(f'SON runs: {n}', 'Proposed Changes' in body and 'Not Evaluated' not in body and not re.search(r'undefined|NaN|Infinity', body), body[-600:])
+        s.get_by_role('button', name='Back to SON Hub').click()
+    def son(name): s.locator('[data-testid=son-function-grid] button').filter(has=s.get_by_role('heading', name=name, exact=True)).click()
+    son('PCI_Reuse LTE'); shot(s, 'son_pci'); s.get_by_role('button', name='Approve All').click(); s.get_by_role('button', name=re.compile('Queue Approved')).click(); s.wait_for_timeout(200)
+    s.get_by_role('button', name=re.compile('Queue Approved')).click(); s.wait_for_timeout(200); check('Queueing twice adds nothing', 'already there' in s.inner_text('body'))
+    s.get_by_label(re.compile('Target Reuse Distance')).fill('2'); check('Changed setting marks the result as old', 'settings changed after this run' in text(s)); s.get_by_label(re.compile('Target Reuse Distance')).fill('4'); check('Restored setting clears the mark', 'settings changed' not in text(s))
+    s.get_by_role('button', name='Back to SON Hub').click(); son('ANR (Automatic Neighbor Relation)'); s.get_by_role('button', name='Approve All').click(); s.get_by_role('button', name=re.compile('Queue Approved')).click(); s.wait_for_timeout(200)
+    s.get_by_role('button', name=re.compile('Change Queue')).click(); d = s.get_by_role('dialog'); check('Queue explains what is not in the XML', 'needs an ID from the operator' in d.inner_text(), d.inner_text()[:500]); shot(s, 'son_queue')
+    f = download(s, lambda: d.get_by_role('button', name='Plan XML').click()); doc = xml.dom.minidom.parse(f); objs = doc.getElementsByTagName('managedObject')
+    check('Plan XML is well-formed with real addresses', len(objs) > 0 and all(re.match(r'PLMN-PLMN/MRBTS-\d+/LNBTS-\d+/LNCEL-', o.getAttribute('distName')) for o in objs), [o.getAttribute('distName') for o in objs])
+    check('Plan XML holds plain raw values', all(re.fullmatch(r'\d+', q.firstChild.data) for q in doc.getElementsByTagName('p')))
+    f = download(s, lambda: d.get_by_role('button', name='Rollback').click()); check('Rollback XML', len(xml.dom.minidom.parse(f).getElementsByTagName('managedObject')) == len(objs))
+    f = download(s, lambda: d.get_by_role('button', name='Excel').click()); check('SON Excel opens in another program', openpyxl.load_workbook(f).sheetnames == ['SON Summary', 'Change Plan', 'Rollback Plan'])
+    f = download(s, lambda: d.get_by_role('button', name='CSV').click()); check('SON CSV', 'WhyNotInPlanXml' in open(f, encoding='utf-8').readline()); d.get_by_label('Close Change Queue').click()
+    open(f'{bad}/ho.csv', 'w').write('Source Cell,Target Cell,HO Attempts\nnobody,noone,5\n'); s.locator('input[accept=".csv,.xlsx,.xlsm"]').first.set_input_files(f'{bad}/ho.csv'); s.wait_for_timeout(300); check('Feed without matching cells is refused', 'None of the 1 rows' in s.inner_text('body'))
+    f = download(s, lambda: s.locator('header').get_by_role('button', name='Save project file').click()); x = fresh(); x.set_input_files('input[accept=".rnisproj,.zip"]', f); x.wait_for_timeout(900); nav(x, 'SON'); x.get_by_role('button', name=re.compile('Change Queue')).click(); x.wait_for_timeout(200)
+    check('SON queue survives save and open, and stays exportable', x.get_by_role('dialog').get_by_role('button', name='Plan XML').is_enabled(), x.get_by_role('dialog').inner_text()[:400]); x.context.close(); s.context.close()
     # settings
     nav(pg, 'Settings'); pg.get_by_role('button', name='Rule Parameters').click(); pg.get_by_label('isdMultiplier').fill('abc'); pg.get_by_role('button', name='Apply Changes').click(); check('Invalid setting is refused', 'Neighbour reach' in text(pg) and 'must be a number' in text(pg)); shot(pg, 'settings')
     pg.get_by_label('isdMultiplier').fill('0.5'); pg.get_by_role('button', name='Apply Changes').click(); pg.wait_for_timeout(100); check('Changed setting asks for recalculation', pg.locator('header').get_by_role('button', name='Recalculate').count() == 1)

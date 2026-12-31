@@ -1,1482 +1,871 @@
-import { angleDiffDeg, bearingDegrees, haversineMeters } from '../geo/geodesy';
-import { prachMaxRadiusKm, prachRootsNeeded, prachRootsUsed, zczcToNcs } from '../model/bands';
+import { DEFAULT_CONFIG, type RnisConfig } from '../config/defaults';
 import { uid } from '../core/security';
-import type {
-  BaselineSnapshot,
-  Cell,
-  NeighborHoStat,
-  ProjectState,
-  Relation,
-  SonChangeItem,
-  SonFunctionId,
-  SonRunResult,
-  SonRunSummaryMetric,
-} from '../model/types';
-import { ensureSonState, evaluateSonReadiness } from './catalog';
+import { extractTransportLinks } from '../dump/nokiaRaml';
+import { angleDiffDeg, bearingDegrees } from '../geo/geodesy';
+import { bandApproxFreqMHz, prachMaxRadiusKm, prachRootsNeeded, zczcToNcs } from '../model/bands';
+import type { BaselineSnapshot, Cell, HourlyCellProfile, NeighborHoStat, ProjectState, Relation, SonChangeItem, SonFunctionId, SonRunResult, SonRunSummaryMetric } from '../model/types';
+import { SON_FUNCTION_BY_ID, ensureSonState, evaluateSonReadiness } from './catalog';
+import { DumpIndex, distM, effectiveProject, facing, groupBy, located, neighbourhood, relationMap, sameSector, sonDataKey, sonRunKey } from './context';
 
 /**
- * Pure, deterministic SON optimization & self-healing solver engine.
- * Covers all 20 requested SON functions across 2G, 3G, 4G, and 5G.
- * Runs identically in the Web Worker, browser, and Node unit tests.
+ * Deterministic SON planning functions for 2G, 3G, 4G and 5G. They run the same way in the worker, on the page and in tests.
+ *
+ * Rules for every function:
+ * - Work on the values the audit uses (live dump values first), not on the raw CSDB values.
+ * - Never invent an input or a "previous value". A cell without the needed data is counted and reported, not treated as good.
+ * - "After" figures are measured again on the planned network. They are never assumed to be zero.
  */
 
 type Policy = Record<string, string | number | boolean>;
+type Change = Omit<SonChangeItem, 'id' | 'runId' | 'functionId' | 'approvalStatus'>;
+type Outcome = { changes: Change[]; metrics: SonRunSummaryMetric[]; notes: string[]; chartData?: SonRunResult['chartData'] };
 
-const numParam = (p: Policy, k: string, def: number): number => {
-  const v = Number(p[k]);
-  return Number.isFinite(v) ? v : def;
-};
-const boolParam = (p: Policy, k: string, def: boolean): boolean =>
-  p[k] === undefined ? def : Boolean(p[k]);
-const strParam = (p: Policy, k: string, def: string): string =>
-  p[k] === undefined ? def : String(p[k]).trim();
+export const MAX_STORED_CHANGES = 5000;
+const NO_ADDRESS = 'A new object needs an ID from the operator, so it is not part of the plan XML.';
+const ADVICE = 'This is a recommendation to work on, not a parameter change.';
+const codeOfCell = (c: Cell) => c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? c.gsm?.bcch ?? null;
+const rsiOfCell = (c: Cell) => c.lte?.rsi ?? c.nr?.rsi ?? null;
+const areaOfCell = (c: Cell) => c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? c.gsm?.lac ?? null;
+const cmp = (label: string, before: number, after: number): SonRunSummaryMetric => ({ label, before, after, delta: String(after - before), good: after <= before });
+const same = (label: string, v: string | number): SonRunSummaryMetric => ({ label, before: v, after: v });
+const cellTarget = (c: Cell) => ({ tech: c.tech, targetType: 'cell' as const, targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey });
+const relTarget = (a: Cell, b: Cell) => ({ tech: a.tech, targetType: 'relation' as const, targetKey: `${a.cellKey}->${b.cellKey}`, targetName: `${a.cellName} → ${b.cellName}`, siteKey: a.siteKey });
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-const hasCoord = (c: Cell): c is Cell & { lat: number; lon: number } =>
-  c.lat !== null && c.lon !== null && Number.isFinite(c.lat) && Number.isFinite(c.lon);
-
-function isFacing(a: Cell, b: Cell, maxDistM: number): boolean {
-  if (a.siteKey === b.siteKey) return true;
-  if (!hasCoord(a) || !hasCoord(b)) return false;
-  const dist = haversineMeters(a.lat, a.lon, b.lat, b.lon);
-  if (dist > maxDistM) return false;
-  if (a.isIndoor || b.isIndoor) return dist <= 500;
-  const looks = (x: Cell, y: Cell) => {
-    if (x.isOmni) return true;
-    if (x.azimuthDeg === null || !hasCoord(x) || !hasCoord(y)) return false;
-    return angleDiffDeg(x.azimuthDeg, bearingDegrees(x.lat, x.lon, y.lat, y.lon)) <= (x.beamwidthDeg || 65) / 2 + 30;
-  };
-  return looks(a, b) && looks(b, a);
-}
-
-function makeChange(
-  runId: string,
-  functionId: SonFunctionId,
-  item: Omit<SonChangeItem, 'id' | 'runId' | 'functionId' | 'approvalStatus'>,
-): SonChangeItem {
-  return {
-    id: uid('sonc'),
-    runId,
-    functionId,
-    approvalStatus: 'pending',
-    ...item,
-  };
-}
-
-function nextIpFromCidr(cidr: string, offset: number): string {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/.exec(cidr.trim());
-  if (!m) return `10.42.0.${(offset % 250) + 1}`;
-  const base = ((+m[1] << 24) | (+m[2] << 16) | (+m[3] << 8) | +m[4]) >>> 0;
-  const next = (base + Math.max(1, offset)) >>> 0;
-  return `${(next >>> 24) & 255}.${(next >>> 16) & 255}.${(next >>> 8) & 255}.${next & 255}`;
-}
-
-/** Build a lightweight BaselineSnapshot from the current project state. */
-export function captureBaselineSnapshot(project: ProjectState, label?: string): BaselineSnapshot {
+/** Save the current identities, so that a later import can be compared with them. */
+export function captureBaselineSnapshot(project: ProjectState, label?: string, config: RnisConfig = DEFAULT_CONFIG): BaselineSnapshot {
   const now = new Date().toISOString();
   return {
-    id: uid('base'),
-    label: label?.trim() || `Snapshot ${now.slice(0, 16).replace('T', ' ')}`,
-    capturedAt: now,
-    cells: project.cells.map((c) => ({
-      siteKey: c.siteKey,
-      cellKey: c.cellKey,
-      cellName: c.cellName,
-      tech: c.tech,
-      band: c.band,
-      pciOrPscOrBcch: c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? c.gsm?.bcch ?? null,
-      rsi: c.lte?.rsi ?? c.nr?.rsi ?? null,
-      tacOrLac: c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? c.gsm?.lac ?? null,
-    })),
+    id: uid('base'), label: label?.trim() || `Snapshot ${now.slice(0, 16).replace('T', ' ')}`, capturedAt: now,
+    cells: effectiveProject(project, config).cells.map((c) => ({ siteKey: c.siteKey, cellKey: c.cellKey, cellName: c.cellName, tech: c.tech, band: c.band, pciOrPscOrBcch: codeOfCell(c), rsi: rsiOfCell(c), tacOrLac: areaOfCell(c) })),
   };
 }
 
-// ---------------------------------------------------------------------------
-// Shared Graph-Coloring PCI / PSC Solver
-// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------
+// PCI and scrambling code planning
+// ---------------------------------------------------------------------------------------------
 
-interface CodeItem {
-  cell: Cell;
-  carrier: string;
-  code: number;
-  maxCode: number;
-  moClass: string;
-  paramName: string;
-  locked: boolean;
-}
+interface CodeItem { cell: Cell; carrier: string; code: number | null; maxCode: number; field: string; locked: boolean }
+interface CodeOpts { reuseDistKm: number; mod3: boolean; mod4: boolean; mod6: boolean; maxRetunes: number }
+interface CodeCount { collision: number; confusion: number; mod3: number; extra: number }
 
-function solveCodeConflicts(
-  runId: string,
-  fnId: SonFunctionId,
-  items: CodeItem[],
-  relations: Relation[],
-  opts: { reuseDistKm: number; enforceMod3: boolean; enforceMod4?: boolean; enforceMod6?: boolean; maxRetunes: number },
-): {
-  changes: SonChangeItem[];
-  before: { collision: number; confusion: number; mod3: number; extra: number };
-  after: { collision: number; confusion: number; mod3: number; extra: number };
-} {
-  const maxM = opts.reuseDistKm * 1000;
-  const relSet = new Set<string>();
-  for (const r of relations) if (r.tgtCellKey) { relSet.add(`${r.srcCellKey}|${r.tgtCellKey}`); relSet.add(`${r.tgtCellKey}|${r.srcCellKey}`); }
+function planCodes(items: CodeItem[], relations: Relation[], dump: DumpIndex, o: CodeOpts) {
+  const maxM = o.reuseDistKm * 1000;
+  const rel = relationMap(relations);
+  const itemOf = new Map(items.map((i) => [i.cell.cellKey, i]));
+  const code = new Map(items.map((i) => [i.cell.cellKey, i.code ?? -1]));
+  const groups = new Map([...groupBy(items, (i) => i.carrier)].map(([k, g]) => [k, { g, nb: neighbourhood(g.map((i) => i.cell), rel) }]));
+  const usesMod3 = (i: CodeItem) => o.mod3 && i.cell.tech !== '3G'; // modulo rules belong to PCI, not to scrambling codes
 
-  const byCarrier = new Map<string, CodeItem[]>();
-  for (const it of items) {
-    const arr = byCarrier.get(it.carrier);
-    if (arr) arr.push(it); else byCarrier.set(it.carrier, [it]);
-  }
-
-  // Adjacency graph within each carrier (same site, configured relation, or within reuse distance)
-  const nbrs = new Map<string, Set<string>>();
-  const closeNbrs = new Map<string, Set<string>>();
-  for (const it of items) { nbrs.set(it.cell.cellKey, new Set()); closeNbrs.set(it.cell.cellKey, new Set()); }
-
-  for (const group of byCarrier.values()) {
-    for (let i = 0; i < group.length; i++) {
-      for (let j = i + 1; j < group.length; j++) {
-        const a = group[i].cell;
-        const b = group[j].cell;
-        const sameSite = a.siteKey === b.siteKey;
-        const isRel = relSet.has(`${a.cellKey}|${b.cellKey}`);
-        const dist = hasCoord(a) && hasCoord(b) ? haversineMeters(a.lat, a.lon, b.lat, b.lon) : Infinity;
-        if (sameSite || isRel || dist <= maxM) {
-          nbrs.get(a.cellKey)!.add(b.cellKey);
-          nbrs.get(b.cellKey)!.add(a.cellKey);
-        }
-        if (sameSite || (isRel && dist <= 3200) || (dist <= 2400 && isFacing(a, b, 2400))) {
-          closeNbrs.get(a.cellKey)!.add(b.cellKey);
-          closeNbrs.get(b.cellKey)!.add(a.cellKey);
-        }
-      }
-    }
-  }
-
-  const codeOf = new Map<string, number>();
-  for (const it of items) codeOf.set(it.cell.cellKey, it.code);
-  const itemByKey = new Map(items.map((i) => [i.cell.cellKey, i]));
-
-  const evaluate = () => {
-    let collision = 0;
-    let confusion = 0;
-    let mod3 = 0;
-    let extra = 0;
-    for (const it of items) {
-      const k = it.cell.cellKey;
-      const myCode = codeOf.get(k)!;
-      const seenNbrCode = new Map<number, number>();
-      for (const nk of nbrs.get(k)!) {
-        const nb = itemByKey.get(nk)!;
-        const nc = codeOf.get(nk)!;
-        if (k < nk && nc === myCode) collision++;
-        if (k < nk && it.cell.siteKey === nb.cell.siteKey) {
-          if (opts.enforceMod3 && myCode % 3 === nc % 3) mod3++;
-          if (opts.enforceMod6 && myCode % 6 === nc % 6) extra++;
-          if (opts.enforceMod4 && myCode % 4 === nc % 4) extra++;
-        }
-        seenNbrCode.set(nc, (seenNbrCode.get(nc) ?? 0) + 1);
-      }
-      for (const cnt of seenNbrCode.values()) if (cnt > 1) confusion += cnt - 1;
-    }
-    return { collision, confusion, mod3, extra };
+  /** Neighbours a cell reports: configured relations and its own site, on one carrier. */
+  const reported = (key: string, siteOf: Cell | undefined, carrier: string): Set<string> => {
+    const out = new Set<string>();
+    for (const k of rel.get(key) ?? []) if (itemOf.get(k)?.carrier === carrier) out.add(k);
+    if (siteOf) for (const c of groups.get(carrier)!.nb.site(siteOf)) out.add(c.cellKey);
+    out.delete(key);
+    return out;
   };
 
-  const before = evaluate();
-
-  const scoreCandidate = (it: CodeItem, cand: number): number => {
-    const k = it.cell.cellKey;
-    const ns = nbrs.get(k)!;
-    const cs = closeNbrs.get(k)!;
-    let pen = 0;
-    // Direct collision & 2-hop confusion
-    const twoHop = new Set<number>();
-    for (const nk of ns) {
-      const nb = itemByKey.get(nk)!;
-      const nc = codeOf.get(nk)!;
-      if (nc === cand) pen += 10000;
-      if (it.cell.siteKey === nb.cell.siteKey) {
-        if (opts.enforceMod3 && nc % 3 === cand % 3) pen += 350;
-        if (opts.enforceMod6 && nc % 6 === cand % 6) pen += 90;
-        if (opts.enforceMod4 && nc % 4 === cand % 4) pen += 90;
-        if (it.cell.tech === '5G' && nc % 30 === cand % 30) pen += 20;
-      } else if (cs.has(nk)) {
-        if (opts.enforceMod3 && nc % 3 === cand % 3) pen += 40;
+  const measure = (): CodeCount => {
+    const n: CodeCount = { collision: 0, confusion: 0, mod3: 0, extra: 0 };
+    for (const [carrier, { g, nb }] of groups) {
+      for (const [k, bucket] of groupBy(g, (i) => String(code.get(i.cell.cellKey)))) {
+        if (k === '-1') continue;
+        for (let i = 0; i < bucket.length; i++) for (let j = i + 1; j < bucket.length; j++) {
+          const a = bucket[i].cell, b = bucket[j].cell;
+          if (a.siteKey === b.siteKey || rel.get(a.cellKey)?.has(b.cellKey) || distM(a, b) <= maxM) n.collision++;
+        }
       }
-      for (const nnk of nbrs.get(nk)!) {
-        if (nnk !== k && itemByKey.get(nnk)?.carrier === it.carrier) twoHop.add(codeOf.get(nnk)!);
+      for (const i of g) {
+        for (const c of nb.site(i.cell)) {
+          if (c.cellKey < i.cell.cellKey) continue;
+          const x = code.get(i.cell.cellKey)!, y = code.get(c.cellKey)!;
+          if (x < 0 || y < 0) continue;
+          if (usesMod3(i) && x % 3 === y % 3) n.mod3++;
+          if (o.mod4 && x % 4 === y % 4) n.extra++;
+          if (o.mod6 && x % 6 === y % 6) n.extra++;
+        }
+      }
+      const servers = new Set(g.flatMap((i) => [...(rel.get(i.cell.cellKey) ?? [])]));
+      for (const s of servers) {
+        const seen = new Map<number, number>();
+        for (const k of reported(s, itemOf.get(s)?.carrier === carrier ? itemOf.get(s)!.cell : undefined, carrier)) { const v = code.get(k)!; if (v >= 0) seen.set(v, (seen.get(v) ?? 0) + 1); }
+        for (const c of seen.values()) n.confusion += c - 1;
       }
     }
-    if (twoHop.has(cand)) pen += 2500;
-    return pen;
+    return n;
   };
 
-  // Prioritize unlocked cells that currently have conflicts
-  const ordered = items
-    .filter((i) => !i.locked)
-    .map((it) => ({ it, sc: scoreCandidate(it, codeOf.get(it.cell.cellKey)!) }))
-    .filter((x) => x.sc > 0)
-    .sort((a, b) => b.sc - a.sc);
-
-  const origCode = new Map(codeOf);
-  let touches = 0;
-  for (const { it } of ordered) {
-    if (touches >= opts.maxRetunes) break;
-    const current = codeOf.get(it.cell.cellKey)!;
-    const curScore = scoreCandidate(it, current);
-    if (curScore === 0) continue;
-    let best = current;
-    let bestScore = curScore;
-    // Prefer preserving sector mod 3 when feasible
-    const startOffset = (it.cell.cellName.charCodeAt(0) * 7 + current + 1) % (it.maxCode + 1);
-    for (let step = 0; step <= it.maxCode; step++) {
-      const cand = (startOffset + step) % (it.maxCode + 1);
-      const s = scoreCandidate(it, cand);
-      if (s < bestScore) {
-        bestScore = s;
-        best = cand;
-        if (bestScore === 0) break;
-      }
+  /** Conflicts per possible code for one cell. Hard conflicts decide, soft ones only break ties. */
+  const table = (it: CodeItem) => {
+    const { nb } = groups.get(it.carrier)!;
+    const c = it.cell, size = it.maxCode + 1;
+    const direct = new Float64Array(size), closeness = new Float64Array(size), confuse = new Float64Array(size), soft3 = [0, 0, 0];
+    const site = nb.site(c).map((x) => code.get(x.cellKey)!).filter((v) => v >= 0);
+    for (const x of nb.near(c, maxM)) {
+      const v = code.get(x.cellKey)!;
+      if (v < 0) continue;
+      const d = distM(c, x);
+      direct[v]++; closeness[v] += d <= maxM ? 1 - d / Math.max(1, maxM) : 0.5;
+      if (usesMod3(it) && x.siteKey !== c.siteKey && d <= 2400 && facing(c, x)) soft3[v % 3]++;
     }
-    if (best !== current) {
-      codeOf.set(it.cell.cellKey, best);
-      touches++;
+    const seen = new Set<string>([c.cellKey]);
+    for (const s of rel.get(c.cellKey) ?? []) for (const k of reported(s, itemOf.get(s)?.carrier === it.carrier ? itemOf.get(s)!.cell : undefined, it.carrier)) {
+      if (seen.has(k)) continue; seen.add(k);
+      const v = code.get(k)!; if (v >= 0) confuse[v]++;
     }
-  }
+    const mods = (v: number) => site.reduce((s, x) => s + (usesMod3(it) && x % 3 === v % 3 ? 10 : 0) + (o.mod4 && x % 4 === v % 4 ? 1 : 0) + (o.mod6 && x % 6 === v % 6 ? 1 : 0), 0);
+    return {
+      hard: (v: number) => (v < 0 ? Infinity : direct[v] * 1e6 + confuse[v] * 1e3 + mods(v)),
+      soft: (v: number) => closeness[v] * 100 + soft3[v % 3] + (c.tech === '5G' ? site.filter((x) => x % 30 === v % 30).length * 0.5 : 0),
+      why: (v: number) => (v < 0 ? ['has no code yet'] : [direct[v] ? `shares it with ${plural(direct[v], 'cell')} within ${o.reuseDistKm} km or in its neighbour list` : '', confuse[v] ? 'a neighbour already reports the same code' : '', mods(v) >= 10 ? 'same mod 3 as another sector of the site' : mods(v) ? 'same mod 4 or mod 6 as another sector of the site' : ''].filter(Boolean)),
+    };
+  };
 
-  const after = evaluate();
-  const changes: SonChangeItem[] = [];
-  for (const it of items) {
-    const prev = origCode.get(it.cell.cellKey)!;
-    const next = codeOf.get(it.cell.cellKey)!;
-    if (prev === next) continue;
-    const reasons: string[] = [];
-    // Explain change clearly
-    const prevPen = Array.from(nbrs.get(it.cell.cellKey)!).some((nk) => origCode.get(nk) === prev);
-    const mod3Hit = opts.enforceMod3 && Array.from(nbrs.get(it.cell.cellKey)!).some((nk) => itemByKey.get(nk)?.cell.siteKey === it.cell.siteKey && (origCode.get(nk)! % 3 === prev % 3));
-    if (prevPen) reasons.push('resolves co-channel collision');
-    if (mod3Hit) reasons.push('separates co-sited mod 3');
-    if (!reasons.length) reasons.push('improves PCI confusion/reuse margin');
-    changes.push(makeChange(runId, fnId, {
-      tech: it.cell.tech,
-      targetType: 'cell',
-      targetKey: it.cell.cellKey,
-      targetName: it.cell.cellName,
-      siteKey: it.cell.siteKey,
-      action: 'UPDATE',
-      moClass: it.moClass,
-      parameter: it.paramName,
-      previousValue: String(prev),
-      proposedValue: String(next),
-      rollbackValue: String(prev),
-      reason: `Change ${it.paramName} ${prev} → ${next} (${reasons.join(', ')}).`,
-      confidence: prevPen ? 'A' : 'B',
-      impactScore: prevPen ? 92 : mod3Hit ? 78 : 65,
-    }));
+  const before = measure();
+  const queue = items.filter((i) => !i.locked).map((it) => ({ it, h: table(it).hard(code.get(it.cell.cellKey)!) })).filter((x) => x.h > 0).sort((a, b) => b.h - a.h || a.it.cell.cellKey.localeCompare(b.it.cell.cellKey));
+  const changes: Change[] = [];
+  let skipped = 0, stuck = 0;
+  for (const { it } of queue) {
+    const cur = code.get(it.cell.cellKey)!;
+    const t = table(it), h = t.hard(cur);
+    if (h === 0) continue; // solved by an earlier change
+    if (changes.length >= o.maxRetunes) { skipped++; continue; }
+    let best = cur, bh = h, bs = Infinity;
+    const start = (cur + 1) % (it.maxCode + 1);
+    for (let s = 0; s <= it.maxCode; s++) {
+      const v = (start + s) % (it.maxCode + 1), vh = t.hard(v);
+      if (vh > bh || vh >= h) continue;
+      const vs = t.soft(v);
+      if (vh < bh || vs < bs) { best = v; bh = vh; bs = vs; }
+    }
+    if (best === cur) { stuck++; continue; }
+    code.set(it.cell.cellKey, best);
+    changes.push({
+      ...cellTarget(it.cell), action: 'UPDATE', ...dump.field(it.cell, it.field, it.code, best),
+      previousValue: cur < 0 ? 'not set' : String(cur), proposedValue: String(best), rollbackValue: cur < 0 ? 'not set' : String(cur),
+      reason: `${cur < 0 ? 'The cell' : `Code ${cur}`}: ${t.why(cur).join('; ')}.${bh > 0 ? ' The new code reduces the conflict but does not remove it.' : ''}`,
+      confidence: bh > 0 ? 'C' : h >= 1e6 ? 'A' : 'B', impactScore: h >= 1e6 ? 92 : h >= 1e3 ? 80 : 70,
+    });
   }
-  return { changes, before, after };
+  return { changes, before, after: measure(), skipped, stuck, hasRelations: rel.size > 0 };
 }
 
-// ---------------------------------------------------------------------------
-// Shared PRACH Cyclic Root-Sequence Allocator
-// ---------------------------------------------------------------------------
+const codeField = (c: Cell) => (c.tech === '4G' ? { carrier: `4G:${c.lte?.earfcnDl ?? c.band}`, code: c.lte?.pci ?? null, maxCode: 503, field: 'lte.pci' }
+  : c.tech === '5G' ? { carrier: `5G:${c.nr?.ssbArfcn ?? c.nr?.arfcnDl ?? c.band}`, code: c.nr?.pci ?? null, maxCode: 1007, field: 'nr.pci' }
+    : { carrier: `3G:${c.umts?.uarfcnDl ?? c.band}`, code: c.umts?.psc ?? null, maxCode: 511, field: 'umts.psc' });
 
-function solvePrach(
-  runId: string,
-  fnId: SonFunctionId,
-  cells: Cell[],
-  relations: Relation[],
-  opts: { reuseDistKm: number; autoUpsizeNcs: boolean },
-): SonRunResult {
-  const maxM = opts.reuseDistKm * 1000;
-  const relSet = new Set<string>();
-  for (const r of relations) if (r.tgtCellKey) { relSet.add(`${r.srcCellKey}|${r.tgtCellKey}`); relSet.add(`${r.tgtCellKey}|${r.srcCellKey}`); }
+// ---------------------------------------------------------------------------------------------
+// PRACH root sequences
+// ---------------------------------------------------------------------------------------------
 
-  const changes: SonChangeItem[] = [];
-  const usedByCarrier = new Map<string, { cell: Cell; seqLen: 839 | 139; rsi: number; roots: number; zczc: number }[]>();
-  const modFor = (seqLen: 839 | 139) => (seqLen === 839 ? 838 : 138);
+interface Prach { cell: Cell; L: 839 | 139; mod: number; rsi: number; origRsi: number | null; z: number; origZ: number; radius: number | null; cfg?: number | null; f?: number | null; locked: boolean }
+const rangesOverlap = (a: number, na: number, b: number, nb: number, mod: number) => (((b - a) % mod) + mod) % mod < na || (((a - b) % mod) + mod) % mod < nb;
 
-  const items = cells.map((c) => {
-    const isNr = c.tech === '5G';
-    const seqLen: 839 | 139 = isNr ? (c.nr?.prachSeqLength === 139 ? 139 : 839) : 839;
-    const rsi = isNr ? (c.nr?.rsi ?? 0) : (c.lte?.rsi ?? 0);
-    let zczc = isNr ? (c.nr?.zczc ?? 8) : (c.lte?.zczc ?? 8);
-    const radius = isNr ? c.nr?.plannedRadiusKm : c.lte?.plannedRadiusKm;
-    const carrier = isNr ? `5G:${c.nr?.arfcnDl ?? c.band}` : `4G:${c.lte?.earfcnDl ?? c.band}`;
+function planPrach(cells: Cell[], relations: Relation[], dump: DumpIndex, o: { reuseDistKm: number; upsize: boolean; locked: (c: Cell) => boolean }): Outcome {
+  const maxM = o.reuseDistKm * 1000;
+  const rel = relationMap(relations);
+  let noData = 0, highSpeed = 0, noRadius = 0, shortSeq = 0;
+  const items: Prach[] = [];
+  for (const c of cells) {
+    const p = c.tech === '5G' ? c.nr : c.lte;
+    const L = c.tech === '5G' ? c.nr?.prachSeqLength : 839;
+    const locked = o.locked(c);
+    if (p?.zczc === null || p?.zczc === undefined || (L !== 839 && L !== 139) || zczcToNcs(p.zczc, L) === null || ((p.rsi === null || p.rsi === undefined) && locked)) { noData++; continue; }
+    if (c.lte?.highSpeedFlag) { highSpeed++; continue; }
+    const radius = p.plannedRadiusKm ?? null;
+    if (!radius) noRadius++; else if (L === 139) shortSeq++;
+    items.push({ cell: c, L, mod: L === 839 ? 838 : 138, rsi: p.rsi ?? -1, origRsi: p.rsi ?? null, z: p.zczc, origZ: p.zczc, radius, cfg: p.prachConfigIndex, f: c.lte?.prachFreqOffset ?? c.nr?.msg1FreqStart, locked });
+  }
+  const byKey = new Map(items.map((i) => [i.cell.cellKey, i]));
+  const groups = [...groupBy(items, (i) => `${i.cell.tech}:${i.L}:${i.cell.lte?.earfcnDl ?? i.cell.nr?.arfcnDl ?? i.cell.band}`).values()].map((g) => ({ g, nb: neighbourhood(g.map((i) => i.cell), rel) }));
+  const roots = (i: Prach) => prachRootsNeeded(i.L, zczcToNcs(i.z, i.L)!);
+  const known = (v: unknown) => v !== null && v !== undefined;
+  const separated = (a: Prach, b: Prach) => known(a.cfg) && known(b.cfg) && known(a.f) && known(b.f) && (a.cfg !== b.cfg || a.f !== b.f);
+  const clash = (a: Prach, b: Prach) => a.rsi >= 0 && b.rsi >= 0 && !separated(a, b) && rangesOverlap(a.rsi, roots(a), b.rsi, roots(b), a.mod);
+  const overlaps = () => { let n = 0; for (const { g, nb } of groups) for (const a of g) for (const c of nb.near(a.cell, maxM)) if (a.cell.cellKey < c.cellKey && clash(a, byKey.get(c.cellKey)!)) n++; return n; };
+  const range = (i: Prach, z = i.z) => { const n = zczcToNcs(z, 839); return n === null ? null : n <= 0 ? Infinity : prachMaxRadiusKm(n) ?? 0; };
+  const undersized = (i: Prach) => i.L === 839 && Boolean(i.radius) && (range(i) ?? Infinity) < i.radius!;
+  const countSmall = () => items.filter(undersized).length;
 
-    if (opts.autoUpsizeNcs && radius && radius > 0 && seqLen === 839) {
-      const ncs = zczcToNcs(zczc, 839) ?? 0;
-      const maxKm = prachMaxRadiusKm(ncs) ?? 0;
-      if (maxKm < radius) {
-        let bestZ = zczc;
-        for (let z = zczc + 1; z <= 15; z++) {
-          const n = zczcToNcs(z, 839);
-          if (n !== null && (prachMaxRadiusKm(n) ?? 0) >= radius) { bestZ = z; break; }
-        }
-        if (bestZ !== zczc) {
-          changes.push(makeChange(runId, fnId, {
-            tech: c.tech,
-            targetType: 'cell',
-            targetKey: c.cellKey,
-            targetName: c.cellName,
-            siteKey: c.siteKey,
-            action: 'UPDATE',
-            moClass: isNr ? 'NRCELL' : 'LNCEL_FDD',
-            parameter: isNr ? 'zeroCorrelationZoneConfig' : 'prachCS',
-            previousValue: String(zczc),
-            proposedValue: String(bestZ),
-            rollbackValue: String(zczc),
-            reason: `Current Ncs=${ncs} supports ${maxKm} km < planned ${radius} km; upsize ZCZC to ${bestZ}.`,
-            confidence: 'A',
-            impactScore: 86,
-          }));
-          zczc = bestZ;
-        }
-      }
+  const before = { ov: overlaps(), small: countSmall() };
+  const changes: Change[] = [];
+  let noRoot = 0;
+  if (o.upsize) for (const i of items) {
+    if (i.locked || !undersized(i)) continue;
+    let z = i.z + 1;
+    while (z <= 15 && !((range(i, z) ?? 0) >= i.radius!)) z++;
+    if (z > 15) continue;
+    const was = range(i)!;
+    i.z = z;
+    changes.push({
+      ...cellTarget(i.cell), action: 'UPDATE', ...dump.field(i.cell, i.cell.tech === '5G' ? 'nr.zczc' : 'lte.zczc', i.origZ, z), previousValue: String(i.origZ), proposedValue: String(z), rollbackValue: String(i.origZ),
+      reason: `The cyclic shift supports ${was} km, but the planned radius is ${i.radius} km. The larger value needs ${plural(roots(i), 'root')}.`, confidence: 'A', impactScore: 86,
+    });
+  }
+  for (const { g, nb } of groups) for (const a of g) {
+    if (a.locked) continue;
+    const others = [...nb.near(a.cell, maxM)].map((c) => byKey.get(c.cellKey)!).filter((b) => b.rsi >= 0 && !separated(a, b));
+    if (a.rsi >= 0 && !others.some((b) => clash(a, b))) continue;
+    const used = new Uint8Array(a.mod);
+    for (const b of others) for (let k = 0, n = roots(b); k < n; k++) used[(b.rsi + k) % a.mod] = 1;
+    const n = roots(a);
+    const free = (r: number) => { for (let k = 0; k < n; k++) if (used[(r + k) % a.mod]) return false; return true; };
+    let next = -1;
+    for (let r = 0; r + n <= a.mod && next < 0; r += n) if (free(r)) next = r;
+    for (let r = 0; r < a.mod && next < 0; r++) if (free(r)) next = r;
+    if (next < 0) { noRoot++; continue; }
+    const prev = a.origRsi === null ? 'not set' : String(a.origRsi);
+    a.rsi = next;
+    changes.push({
+      ...cellTarget(a.cell), action: 'UPDATE', ...dump.field(a.cell, a.cell.tech === '5G' ? 'nr.rsi' : 'lte.rsi', a.origRsi, next), previousValue: prev, proposedValue: String(next), rollbackValue: prev,
+      reason: a.origRsi === null ? `No root sequence is set. ${next} is free within ${o.reuseDistKm} km.` : `Its ${plural(n, 'root')} overlap with a neighbour within ${o.reuseDistKm} km (counted modulo ${a.mod}).`, confidence: 'A', impactScore: 88,
+    });
+  }
+  const after = { ov: overlaps(), small: countSmall() };
+  return {
+    changes,
+    metrics: [cmp('Root Overlaps', before.ov, after.ov), cmp('Undersized Ncs', before.small, after.small), same('Cells Evaluated', items.length), { label: 'Changes Proposed', before: 0, after: changes.length }],
+    notes: [
+      `Evaluated ${plural(items.length, 'cell')} on ${plural(groups.length, 'carrier')}.`,
+      noData ? `${plural(noData, 'cell')} not evaluated: root sequence, zero correlation zone or sequence length is missing.` : '',
+      highSpeed ? `${plural(highSpeed, 'high-speed cell')} not evaluated: restricted sets need a different calculation.` : '',
+      noRadius ? `The cell radius was not checked for ${plural(noRadius, 'cell')} without a planned radius.` : '', shortSeq ? `The cell radius was not checked for ${plural(shortSeq, 'cell')} with sequence length 139.` : '',
+      noRoot ? `${plural(noRoot, 'cell')} found no free root sequence. Use a shorter reuse distance or separate PRACH in time or frequency.` : '', !o.upsize && before.small ? 'Automatic Ncs increase is off.' : '',
+    ].filter(Boolean),
+    chartData: { kind: 'bars', title: 'PRACH conflicts', labels: ['Root Overlaps', 'Undersized Ncs'], seriesA: [before.ov, before.small], seriesB: [after.ov, after.small], seriesALabel: 'Before', seriesBLabel: 'After' },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The functions
+// ---------------------------------------------------------------------------------------------
+
+interface Ctx {
+  p: ProjectState; config: RnisConfig; dump: DumpIndex; byKey: Map<string, Cell>;
+  num: (k: string) => number; bool: (k: string) => boolean; text: (k: string) => string;
+}
+
+function asc({ p, num, bool, text }: Ctx): Outcome {
+  const siteCode = text('siteCode').toUpperCase();
+  const lat = num('lat'), lon = num('lon'), sectors = Math.round(num('sectors'));
+  const exists = p.sites.some((s) => s.siteCode.toUpperCase() === siteCode);
+  const pool = ensureSonState(p).ascPool;
+  const free = (start: number, used: (string | undefined | null)[]) => { const s = new Set(used.filter(Boolean).map(Number)); let n = start; while (s.has(n)) n++; return n; };
+  const mrbts = free(pool.mrbtsIdNext, [...p.nodes.map((n) => n.mrbtsId), ...p.cells.map((c) => c.mrbtsId)]);
+  const enb = free(pool.enbIdNext, p.cells.map((c) => c.lte?.enbId)), gnb = free(pool.gnbIdNext, p.cells.map((c) => c.nr?.gnbId));
+  const wbts = free(pool.wbtsIdNext, [...p.nodes.map((n) => n.wbtsId), ...p.cells.map((c) => c.wbtsId)]);
+  const pseudo = { siteKey: `NEW:${siteCode}`, cellKey: 'NEW', lat, lon } as Cell;
+  const TODO = 'to be assigned';
+  const changes: Change[] = [{
+    tech: 'Multi', targetType: 'site', targetKey: `SITE:${siteCode}`, targetName: siteCode, action: 'CREATE', moClass: 'MRBTS', parameter: 'site data', previousValue: exists ? 'site code already exists' : 'none',
+    proposedValue: `MRBTS=${mrbts}; LAT=${lat}; LON=${lon}; IP and VLAN: ${TODO}`, rollbackValue: 'remove the draft', planBlock: NO_ADDRESS,
+    reason: exists ? `Site ${siteCode} already exists in the project. Check whether this is an extension.` : 'New site. The IDs are not used in the loaded data. Check them against your own number ranges.', confidence: exists ? 'C' : 'B', impactScore: 95,
+  }];
+  const notes: string[] = [];
+  const techs: string[] = [];
+  const plan = (tech: Cell['tech'], flag: string, node: string, moClass: string, suffix: string, delta: number, size: number, codeName: string, carrierName: string) => {
+    if (!bool(flag)) return;
+    techs.push(tech);
+    // The nearest cell of the same technology is the template: real carrier, area code and cyclic shift instead of invented ones
+    const all = p.cells.filter((c) => c.tech === tech && located(c)).map((c) => ({ c, d: distM(pseudo, c) })).sort((a, b) => a.d - b.d);
+    const t = all[0]?.c;
+    const carrierOf = (c: Cell) => c.lte?.earfcnDl ?? c.nr?.arfcnDl ?? c.umts?.uarfcnDl ?? null;
+    const near = all.filter((x) => x.d <= 4000 && (tech === '2G' || !t || carrierOf(x.c) === carrierOf(t))).map((x) => x.c);
+    if (!t) notes.push(`No ${tech} cell is loaded, so its carrier and area code stay open.`);
+    const used = new Set(near.map(codeOfCell).filter((v): v is number => v !== null));
+    const channels = tech === '2G' ? [...new Set(p.cells.filter((c) => c.tech === '2G' && c.band === t?.band).map((c) => c.gsm?.bcch).filter((v): v is number => v !== null && v !== undefined))].sort((a, b) => a - b) : [];
+    const seq = tech === '5G' ? t?.nr?.prachSeqLength : 839;
+    const L = tech !== '2G' && tech !== '3G' && (seq === 839 || seq === 139) ? seq : null;
+    const z = t?.lte?.zczc ?? t?.nr?.zczc ?? null;
+    const ncs = L && z !== null ? zczcToNcs(z, L) : null;
+    const need = L && ncs !== null ? prachRootsNeeded(L, ncs) : 0;
+    const mod = L === 139 ? 138 : 838;
+    const taken = near.map((c) => { const r = rsiOfCell(c), cz = c.lte?.zczc ?? c.nr?.zczc ?? null; const n = L && cz !== null ? zczcToNcs(cz, L) : null; return r !== null && L && n !== null ? { r, n: prachRootsNeeded(L, n) } : null; }).filter((x): x is { r: number; n: number } => x !== null);
+    for (let s = 0; s < sectors; s++) {
+      let code: number | null = null;
+      if (tech === '2G') code = channels.find((ch) => ![...used].some((u) => Math.abs(u - ch) <= 1)) ?? null;
+      else for (let v = 0; v < size && code === null; v++) if (!used.has(v) && (tech === '3G' || v % 3 === s % 3)) code = v;
+      if (code !== null) used.add(code);
+      let rsi: number | null = null;
+      if (need) for (let r = 0; r + need <= mod && rsi === null; r += need) if (!taken.some((x) => rangesOverlap(r, need, x.r, x.n, mod))) rsi = r;
+      if (rsi !== null) taken.push({ r: rsi, n: need });
+      const carrier = t ? carrierOf(t) : null;
+      changes.push({
+        tech, targetType: 'cell', targetKey: `NEW:${tech}:${siteCode}:${s + 1}`, targetName: `${siteCode}_${suffix}_S${s + 1}`, action: 'CREATE', moClass, parameter: 'cell data', previousValue: 'none',
+        proposedValue: [node, `LCR=${delta + s}`, tech === '2G' ? '' : `${carrierName}=${carrier ?? TODO}`, `${codeName}=${code ?? TODO}`, tech === '4G' || tech === '5G' ? `RSI=${rsi ?? TODO}` : '', `${tech === '4G' || tech === '5G' ? 'TAC' : 'LAC'}=${(t && areaOfCell(t)) ?? TODO}`, `AZ=${Math.round((360 / sectors) * s)}`].filter(Boolean).join('; '),
+        rollbackValue: 'remove the draft', planBlock: NO_ADDRESS, reason: t ? `${codeName} is not used by ${plural(near.length, `${tech} cell`)} within 4 km. Carrier and area code follow ${t.cellName}, the nearest ${tech} cell.` : `No ${tech} cell is loaded for comparison.`,
+        confidence: t && code !== null ? 'B' : 'C', impactScore: 85,
+      });
     }
-    const ncs = zczcToNcs(zczc, seqLen) ?? 46;
-    const roots = prachRootsNeeded(seqLen, ncs);
-    const rec = { cell: c, seqLen, rsi, roots, zczc };
-    const arr = usedByCarrier.get(carrier);
-    if (arr) arr.push(rec); else usedByCarrier.set(carrier, [rec]);
-    return rec;
+  };
+  plan('2G', 'include2g', 'BSC=to be assigned', 'BTS', 'G', 1, 0, 'BCCH', '');
+  plan('3G', 'include3g', `WBTS=${wbts}`, 'WCEL', 'U', 1, 512, 'PSC', 'UARFCN');
+  plan('4G', 'include4g', `eNB=${enb}`, 'LNCEL', 'L', 21, 504, 'PCI', 'EARFCN');
+  plan('5G', 'include5g', `gNB=${gnb}`, 'NRCELL', 'N', 101, 1008, 'PCI', 'NR-ARFCN');
+  return {
+    changes, notes: [`Drafted ${techs.join(', ') || 'no technology'} for ${siteCode} with ${plural(sectors, 'sector')}.`, ...notes],
+    metrics: [{ label: 'Site Code', before: exists ? 'Exists' : 'New', after: siteCode, good: !exists }, { label: 'RATs Created', before: 0, after: techs.length }, { label: 'Draft Objects', before: 0, after: changes.length }, { label: 'MRBTS ID', before: 'Unassigned', after: mrbts }],
+  };
+}
+
+function codes(fnId: SonFunctionId, { p, dump, num, bool, text }: Ctx): Outcome {
+  const auto = fnId === 'enb_auto_plan' || fnId === 'gnb_auto_plan';
+  const techs = fnId === 'pci_reuse' ? ['3G', '4G', '5G'] : fnId === 'enb_auto_plan' || fnId === 'pci_reuse_lte' ? ['4G'] : ['5G'];
+  const notes: string[] = [];
+  let targets = new Set<string>();
+  if (auto) {
+    const wanted = text('targetFilter').split(/[,;\s]+/).map((s) => s.toUpperCase()).filter(Boolean);
+    const withTech = new Set(p.cells.filter((c) => techs.includes(c.tech)).map((c) => c.siteCode.toUpperCase()));
+    targets = new Set(wanted.length ? wanted.filter((s) => withTech.has(s)) : p.sites.map((s) => s.siteCode.toUpperCase()).filter((s) => withTech.has(s)).slice(-3));
+    const unknown = wanted.filter((s) => !withTech.has(s));
+    if (unknown.length) notes.push(`Not found with ${techs[0]} cells: ${unknown.slice(0, 10).join(', ')}.`);
+    notes.push(targets.size ? `Planned ${plural(targets.size, 'site')}: ${[...targets].slice(0, 10).join(', ')}. All other cells stay as they are.` : 'No site was planned.');
+  }
+  const cells = p.cells.filter((c) => techs.includes(c.tech));
+  const items: CodeItem[] = cells.map((c) => ({ cell: c, ...codeField(c), locked: auto && !targets.has(c.siteCode.toUpperCase()) }));
+  const noCode = items.filter((i) => i.code === null && !(auto && !i.locked)).length;
+  const res = planCodes(items.filter((i) => i.code !== null || (auto && !i.locked)), p.relations, dump, {
+    reuseDistKm: num('reuseDistKm'), mod3: bool('enforceMod3'), mod4: fnId === 'pci_opt_5g' && bool('enforceMod4'), mod6: fnId === 'pci_reuse_lte' && bool('enforceMod6'), maxRetunes: auto ? Infinity : num('maxRetunes'),
   });
-
-  const countOverlaps = () => {
-    let overlaps = 0;
-    for (const group of usedByCarrier.values()) {
-      for (let i = 0; i < group.length; i++) {
-        for (let j = i + 1; j < group.length; j++) {
-          const a = group[i], b = group[j];
-          if (a.seqLen !== b.seqLen) continue;
-          const dist = hasCoord(a.cell) && hasCoord(b.cell) ? haversineMeters(a.cell.lat, a.cell.lon, b.cell.lat, b.cell.lon) : Infinity;
-          if (a.cell.siteKey !== b.cell.siteKey && !relSet.has(`${a.cell.cellKey}|${b.cell.cellKey}`) && dist > maxM) continue;
-          const setA = new Set(prachRootsUsed(a.rsi, a.roots, a.seqLen));
-          if (prachRootsUsed(b.rsi, b.roots, b.seqLen).some((r) => setA.has(r))) overlaps++;
-        }
-      }
-    }
-    return overlaps;
-  };
-
-  const beforeOverlaps = countOverlaps();
-
-  for (const group of usedByCarrier.values()) {
-    for (let i = 0; i < group.length; i++) {
-      const a = group[i];
-      const mod = modFor(a.seqLen);
-      const blocked = new Set<number>();
-      for (let j = 0; j < group.length; j++) {
-        if (i === j) continue;
-        const b = group[j];
-        if (a.seqLen !== b.seqLen) continue;
-        const dist = hasCoord(a.cell) && hasCoord(b.cell) ? haversineMeters(a.cell.lat, a.cell.lon, b.cell.lat, b.cell.lon) : Infinity;
-        if (a.cell.siteKey !== b.cell.siteKey && !relSet.has(`${a.cell.cellKey}|${b.cell.cellKey}`) && dist > maxM) continue;
-        for (const r of prachRootsUsed(b.rsi, b.roots, b.seqLen)) blocked.add(r);
-      }
-      const curRoots = prachRootsUsed(a.rsi, a.roots, a.seqLen);
-      if (curRoots.some((r) => blocked.has(r))) {
-        let nextRsi = a.rsi;
-        for (let cand = 0; cand < mod; cand += Math.max(1, a.roots)) {
-          if (prachRootsUsed(cand, a.roots, a.seqLen).every((r) => !blocked.has(r))) { nextRsi = cand; break; }
-        }
-        if (nextRsi === a.rsi) {
-          for (let cand = 0; cand < mod; cand++) {
-            if (prachRootsUsed(cand, a.roots, a.seqLen).every((r) => !blocked.has(r))) { nextRsi = cand; break; }
-          }
-        }
-        if (nextRsi !== a.rsi) {
-          const prev = a.rsi;
-          a.rsi = nextRsi;
-          const isNr = a.cell.tech === '5G';
-          changes.push(makeChange(runId, fnId, {
-            tech: a.cell.tech,
-            targetType: 'cell',
-            targetKey: a.cell.cellKey,
-            targetName: a.cell.cellName,
-            siteKey: a.cell.siteKey,
-            action: 'UPDATE',
-            moClass: isNr ? 'NRCELL' : 'LNCEL_FDD',
-            parameter: isNr ? 'prachRootSequenceIndex' : 'rootSeqIndex',
-            previousValue: String(prev),
-            proposedValue: String(nextRsi),
-            rollbackValue: String(prev),
-            reason: `Eliminates cyclic mod-${mod} PRACH root sequence overlap (blocks ${a.roots} consecutive roots).`,
-            confidence: 'A',
-            impactScore: 88,
-          }));
-        }
-      }
-    }
-  }
-
-  const afterOverlaps = countOverlaps();
-  const ncsUpdates = changes.filter((c) => c.parameter === 'prachCS' || c.parameter === 'zeroCorrelationZoneConfig').length;
+  const changes = [...res.changes];
+  const { before: b, after: a } = res;
+  if (auto) {
+    const pr = planPrach(cells, p.relations, dump, { reuseDistKm: num('reuseDistKm'), upsize: true, locked: (c) => !targets.has(c.siteCode.toUpperCase()) });
+    changes.push(...pr.changes); notes.push(...pr.notes.slice(1).map((n) => `PRACH: ${n}`));
+  } else notes.push(`Evaluated ${plural(items.length - noCode, 'cell')} with a reuse distance of ${num('reuseDistKm')} km.`);
+  if (noCode) notes.push(`${plural(noCode, 'cell')} without a code not evaluated.`);
+  if (!res.hasRelations) notes.push('Confusion was not evaluated, because no neighbour relations are loaded.');
+  if (res.skipped) notes.push(`${plural(res.skipped, 'cell')} still in conflict: the limit of ${num('maxRetunes')} retunes was reached.`);
+  if (res.stuck) notes.push(`${plural(res.stuck, 'cell')} found no better code.`);
+  if (changes.length > 1) notes.push('The "after" figures are valid only if all proposals are applied together.');
+  const extra = fnId === 'pci_opt_5g' ? 'mod 4' : fnId === 'pci_reuse_lte' ? 'mod 6' : '';
   return {
-    id: runId,
-    functionId: fnId,
-    runAt: new Date().toISOString(),
-    readinessStatus: 'ready',
-    missingInputs: [],
-    notes: [
-      `Evaluated ${items.length} cells across ${usedByCarrier.size} carrier layer(s) with wrap-around modulo checks.`,
-      ncsUpdates ? `Upsized ${ncsUpdates} undersized Ncs/ZCZC configuration(s).` : 'All evaluated cell radii fit within configured Ncs.',
-    ],
-    paramsUsed: opts,
-    metrics: [
-      { label: 'Root Overlaps', before: beforeOverlaps, after: afterOverlaps, delta: `${afterOverlaps - beforeOverlaps}`, good: afterOverlaps <= beforeOverlaps },
-      { label: 'Ncs Upsizes', before: ncsUpdates, after: 0, good: true },
-      { label: 'Cells Evaluated', before: items.length, after: items.length },
-      { label: 'Changes Proposed', before: 0, after: changes.length },
-    ],
-    changes,
-    chartData: {
-      kind: 'bars',
-      title: 'PRACH Root Overlaps & Radius Fixes',
-      labels: ['Root Overlaps', 'Undersized Ncs'],
-      seriesA: [beforeOverlaps, ncsUpdates],
-      seriesB: [afterOverlaps, 0],
-      seriesALabel: 'Before',
-      seriesBLabel: 'After',
-    },
+    changes, notes,
+    metrics: [cmp('Collisions', b.collision, a.collision), res.hasRelations ? cmp('Confusions', b.confusion, a.confusion) : same('Confusions', 'n/a'), cmp('mod 3 Clashes', b.mod3, a.mod3), { label: 'Changes Proposed', before: 0, after: changes.length }],
+    chartData: { kind: 'bars', title: 'Code conflicts', labels: ['Collisions', 'Confusions', 'mod 3', ...(extra ? [extra] : [])], seriesA: [b.collision, b.confusion, b.mod3, ...(extra ? [b.extra] : [])], seriesB: [a.collision, a.confusion, a.mod3, ...(extra ? [a.extra] : [])], seriesALabel: 'Before', seriesBLabel: 'After' },
   };
 }
 
-// ---------------------------------------------------------------------------
-// Main Dispatch — All 20 SON Functions
-// ---------------------------------------------------------------------------
-
-export function runSonFunction(
-  project: ProjectState,
-  fnId: SonFunctionId,
-  rawPolicy: Policy = {},
-): SonRunResult {
-  const runId = uid('sonr');
-  const now = new Date().toISOString();
-  const readiness = evaluateSonReadiness(project, fnId);
-  const son = ensureSonState(project);
-
-  // Strict honesty: never synthesize fake changes when required inputs are absent
-  if (readiness.status === 'missing_inputs') {
-    return {
-      id: runId,
-      functionId: fnId,
-      runAt: now,
-      readinessStatus: 'missing_inputs',
-      missingInputs: readiness.missing,
-      notes: [`Not evaluated because required input(s) are missing: ${readiness.missing.join(', ')}.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Status', before: 'Blocked', after: 'Missing Inputs' },
-        { label: 'Missing Feeds', before: readiness.missing.length, after: readiness.missing.length },
-      ],
-      changes: [],
-    };
+function bcch({ p, num, bool, text }: Ctx): Outcome {
+  const maxM = num('reuseDistKm') * 1000, guard = bool('avoidAdjacent') ? 1 : 0;
+  const cells = p.cells.filter((c) => c.tech === '2G' && c.gsm?.bcch !== null && c.gsm?.bcch !== undefined);
+  const list = text('allowedArfcn');
+  const allowed = new Set<number>();
+  for (const m of list.matchAll(/(\d+)(?:\s*-\s*(\d+))?/g)) for (let i = +m[1]; i <= Math.min(+(m[2] ?? m[1]), 1023); i++) allowed.add(i);
+  const rel = new Map<string, Set<string>>();
+  const ch = new Map(cells.map((c) => [c.cellKey, c.gsm!.bcch!])), bcc = new Map(cells.map((c) => [c.cellKey, c.gsm!.bsicBcc ?? null]));
+  const groups = [...groupBy(cells, (c) => c.band).values()].map((g) => ({ g, nb: neighbourhood(g, rel), use: (allowed.size ? [...allowed] : [...new Set(g.map((c) => c.gsm!.bcch!))]).sort((x, y) => x - y) }));
+  const sameId = (a: Cell, b: Cell) => ch.get(a.cellKey) === ch.get(b.cellKey) && a.gsm!.bsicNcc !== null && a.gsm!.bsicNcc !== undefined && a.gsm!.bsicNcc === b.gsm!.bsicNcc && bcc.get(a.cellKey) !== null && bcc.get(a.cellKey) === bcc.get(b.cellKey);
+  const count = () => {
+    let co = 0, adj = 0, id = 0;
+    for (const { g, nb } of groups) for (const a of g) {
+      for (const b of nb.near(a, maxM)) if (a.cellKey < b.cellKey) { const d = Math.abs(ch.get(a.cellKey)! - ch.get(b.cellKey)!); if (d === 0) co++; else if (d === 1) adj++; }
+      for (const b of nb.near(a, maxM * 3)) if (a.cellKey < b.cellKey && sameId(a, b)) id++;
+    }
+    return { co, adj, id };
+  };
+  const before = count();
+  const changes: Change[] = [];
+  let stuck = 0;
+  const block = 'The 2G object address is held by the BSC and is not in the loaded data.';
+  for (const { g, nb, use } of groups) for (const c of g) {
+    const cur = ch.get(c.cellKey)!;
+    const near = [...nb.near(c, maxM)].map((x) => ch.get(x.cellKey)!);
+    const clean = (v: number) => near.every((n) => Math.abs(n - v) > guard);
+    if (!clean(cur)) {
+      const next = use.find(clean);
+      if (next === undefined) stuck++;
+      else {
+        ch.set(c.cellKey, next);
+        changes.push({ ...cellTarget(c), action: 'UPDATE', moClass: 'BTS', parameter: 'BCCH ARFCN', previousValue: String(cur), proposedValue: String(next), rollbackValue: String(cur), planBlock: block, reason: `Same${guard ? ' or adjacent' : ''} BCCH channel within ${num('reuseDistKm')} km. The new channel comes from ${allowed.size ? 'your channel list' : 'the BCCH channels already used in this band'}.`, confidence: 'A', impactScore: 85 });
+      }
+    }
   }
-
-  // ---- 1. ASC (Automatic Site Creation 2G/3G/4G/5G) ----
-  if (fnId === 'asc') {
-    const siteCode = strParam(rawPolicy, 'siteCode', 'DXB099').toUpperCase();
-    const lat = numParam(rawPolicy, 'lat', 25.215);
-    const lon = numParam(rawPolicy, 'lon', 55.295);
-    const sectorCount = Math.max(1, Math.min(6, Math.round(numParam(rawPolicy, 'sectors', 3))));
-    const pool = son.ascPool;
-    const exists = project.sites.some((s) => s.siteCode.toUpperCase() === siteCode);
-    const existingMrbts = new Set(project.nodes.map((n) => Number(n.mrbtsId)).filter(Number.isFinite));
-    const existingEnb = new Set(project.cells.map((c) => Number(c.lte?.enbId)).filter(Number.isFinite));
-    const existingGnb = new Set(project.cells.map((c) => Number(c.nr?.gnbId)).filter(Number.isFinite));
-    const existingWbts = new Set(project.nodes.map((n) => Number(n.wbtsId)).filter(Number.isFinite));
-
-    let mrbts = pool.mrbtsIdNext; while (existingMrbts.has(mrbts)) mrbts++;
-    let enbId = pool.enbIdNext; while (existingEnb.has(enbId)) enbId++;
-    let gnbId = pool.gnbIdNext; while (existingGnb.has(gnbId)) gnbId++;
-    let wbtsId = pool.wbtsIdNext; while (existingWbts.has(wbtsId)) wbtsId++;
-    const oamIp = nextIpFromCidr(pool.ipCidr, pool.ipNextOffset);
-    const s1Ip = nextIpFromCidr(pool.ipCidr, pool.ipNextOffset + 1);
-    const tac4g = pool.tacPool4g.split('-')[0].trim() || '1010';
-    const tac5g = pool.tacPool5g.split('-')[0].trim() || '5010';
-    const lac = pool.lacPool.split('-')[0].trim() || '2010';
-    const changes: SonChangeItem[] = [];
-
-    changes.push(makeChange(runId, fnId, {
-      tech: 'Multi', targetType: 'site', targetKey: `SITE:${siteCode}`, targetName: siteCode,
-      action: 'CREATE', moClass: 'MRBTS', parameter: 'mrbtsId/OAM_IP/VLAN',
-      previousValue: exists ? 'EXISTS (review)' : 'none',
-      proposedValue: `MRBTS=${mrbts}; IP=${oamIp}; S1/NG=${s1Ip}; VLAN=${pool.vlanBase}; LAT=${lat}; LON=${lon}`,
-      rollbackValue: 'delete site draft',
-      reason: exists ? `Site code ${siteCode} already exists — allocated fresh IDs for review.` : `New multi-RAT site shell allocated conflict-free from ASC pool (${pool.ipCidr}).`,
-      confidence: exists ? 'B' : 'A', impactScore: 95,
-    }));
-
-    // Pick neighbor-free PCIs/RSIs/BCCHs near (lat, lon)
-    const nearLte = project.cells.filter((c) => c.tech === '4G' && hasCoord(c) && haversineMeters(lat, lon, c.lat, c.lon) < 4000);
-    const usedLtePci = new Set(nearLte.map((c) => c.lte?.pci).filter((v): v is number => v != null));
-    const nearNr = project.cells.filter((c) => c.tech === '5G' && hasCoord(c) && haversineMeters(lat, lon, c.lat, c.lon) < 4000);
-    const usedNrPci = new Set(nearNr.map((c) => c.nr?.pci).filter((v): v is number => v != null));
-    const nearGsm = project.cells.filter((c) => c.tech === '2G' && hasCoord(c) && haversineMeters(lat, lon, c.lat, c.lon) < 4000);
-    const usedBcch = new Set(nearGsm.map((c) => c.gsm?.bcch).filter((v): v is number => v != null));
-
-    const techsPlanned: string[] = [];
-    if (boolParam(rawPolicy, 'include2g', true)) {
-      techsPlanned.push('2G');
-      for (let s = 0; s < sectorCount; s++) {
-        let bcch = 1 + (s * 4); while (usedBcch.has(bcch) && bcch < 124) bcch += 2; usedBcch.add(bcch);
-        changes.push(makeChange(runId, fnId, {
-          tech: '2G', targetType: 'cell', targetKey: `2G:${pool.bscIdDefault}:${siteCode}_G_S${s + 1}`, targetName: `${siteCode}_G09_S${s + 1}`,
-          action: 'CREATE', moClass: 'BTS', parameter: 'BCCH/BSIC/LAC/AZ',
-          previousValue: 'none', proposedValue: `BCCH=${bcch}; BSIC=${s}; LAC=${lac}; AZ=${Math.round((360 / sectorCount) * s)}`,
-          rollbackValue: 'delete BTS', reason: `Initial GSM900 sector ${s + 1} free of nearby BCCH collisions.`, confidence: 'A', impactScore: 80,
-        }));
-      }
-    }
-    if (boolParam(rawPolicy, 'include3g', true)) {
-      techsPlanned.push('3G');
-      for (let s = 0; s < sectorCount; s++) {
-        changes.push(makeChange(runId, fnId, {
-          tech: '3G', targetType: 'cell', targetKey: `3G:${wbtsId}:${s + 1}`, targetName: `${siteCode}_U21_S${s + 1}`,
-          action: 'CREATE', moClass: 'WCEL', parameter: 'WBTS/PSC/UARFCN/LAC',
-          previousValue: 'none', proposedValue: `WBTS=${wbtsId}; PSC=${(100 + s) % 512}; UARFCN=10612; LAC=${lac}`,
-          rollbackValue: 'delete WCEL', reason: `Initial WCDMA U2100 sector ${s + 1} generated from ASC template.`, confidence: 'A', impactScore: 80,
-        }));
-      }
-    }
-    if (boolParam(rawPolicy, 'include4g', true)) {
-      techsPlanned.push('4G');
-      let p = 0;
-      for (let s = 0; s < sectorCount; s++) {
-        while ((usedLtePci.has(p) || p % 3 !== s % 3) && p < 504) p++;
-        usedLtePci.add(p);
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'cell', targetKey: `4G:${enbId}:${21 + s}`, targetName: `${siteCode}_L18_S${s + 1}`,
-          action: 'CREATE', moClass: 'LNCEL', parameter: 'eNB/LCR/PCI/RSI/TAC',
-          previousValue: 'none', proposedValue: `eNB=${enbId}; LCR=${21 + s}; PCI=${p % 504}; RSI=${(p * 4) % 836}; TAC=${tac4g}; BW=${pool.defaultBandwidth4gMHz}MHz`,
-          rollbackValue: 'delete LNCEL', reason: `Initial LTE B3 sector ${s + 1} avoiding neighbor PCI conflicts within 4 km.`, confidence: 'A', impactScore: 90,
-        }));
-      }
-    }
-    if (boolParam(rawPolicy, 'include5g', true)) {
-      techsPlanned.push('5G');
-      let p = 504;
-      for (let s = 0; s < sectorCount; s++) {
-        while ((usedNrPci.has(p) || p % 3 !== s % 3) && p < 1008) p++;
-        usedNrPci.add(p);
-        changes.push(makeChange(runId, fnId, {
-          tech: '5G', targetType: 'cell', targetKey: `5G:${gnbId}:${101 + s}`, targetName: `${siteCode}_N78_S${s + 1}`,
-          action: 'CREATE', moClass: 'NRCELL', parameter: 'gNB/LCR/PCI/RSI/TAC',
-          previousValue: 'none', proposedValue: `gNB=${gnbId}; LCR=${101 + s}; PCI=${p % 1008}; RSI=${((p - 500) * 4) % 836}; TAC=${tac5g}; BW=${pool.defaultBandwidth5gMHz}MHz`,
-          rollbackValue: 'delete NRCELL', reason: `Initial NR n78 sector ${s + 1} avoiding neighbor NR PCI conflicts within 4 km.`, confidence: 'A', impactScore: 90,
-        }));
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Drafted ${techsPlanned.join('/')} build plan for ${siteCode} (${sectorCount} sectors) using PLMN ${pool.plmn} and subnet ${pool.ipCidr}.`],
-      paramsUsed: { siteCode, lat, lon, sectors: sectorCount, techs: techsPlanned.join(',') },
-      metrics: [
-        { label: 'Site Code', before: 'New', after: siteCode, good: !exists },
-        { label: 'RATs Created', before: 0, after: techsPlanned.length },
-        { label: 'Draft Objects', before: 0, after: changes.length },
-        { label: 'MRBTS ID', before: 'Unassigned', after: mrbts },
-      ],
-      changes,
-    };
+  for (const { g, nb } of groups) for (const c of g) {
+    const near = [...nb.near(c, maxM * 3)];
+    if (!near.some((x) => sameId(c, x))) continue;
+    const taken = new Set(near.filter((x) => ch.get(x.cellKey) === ch.get(c.cellKey) && x.gsm!.bsicNcc === c.gsm!.bsicNcc).map((x) => bcc.get(x.cellKey)));
+    const cur = bcc.get(c.cellKey)!, next = [0, 1, 2, 3, 4, 5, 6, 7].find((v) => !taken.has(v));
+    if (next === undefined) { stuck++; continue; }
+    bcc.set(c.cellKey, next);
+    changes.push({ ...cellTarget(c), action: 'UPDATE', moClass: 'BTS', parameter: 'BSIC (BCC)', previousValue: String(cur), proposedValue: String(next), rollbackValue: String(cur), planBlock: block, reason: `Another cell within ${num('reuseDistKm') * 3} km has the same BCCH and BSIC, so phones and handovers can mix them up.`, confidence: 'B', impactScore: 78 });
   }
-
-  // ---- 2. eNB Auto Planning / 10. PCI_Reuse LTE / 8. PCI_Reuse Optimization / 3. gNB Auto Planning / 9. PCI_Optimization_5G ----
-  if (fnId === 'enb_auto_plan' || fnId === 'gnb_auto_plan' || fnId === 'pci_reuse' || fnId === 'pci_opt_5g' || fnId === 'pci_reuse_lte') {
-    const isLteOnly = fnId === 'enb_auto_plan' || fnId === 'pci_reuse_lte';
-    const isNrOnly = fnId === 'gnb_auto_plan' || fnId === 'pci_opt_5g';
-    const filterRaw = strParam(rawPolicy, 'targetFilter', '');
-    const targetSites = new Set(filterRaw.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
-    const isAutoPlan = fnId === 'enb_auto_plan' || fnId === 'gnb_auto_plan';
-
-    const autoTargets = new Set<string>();
-    if (isAutoPlan && targetSites.size === 0) {
-      for (const s of project.sites.slice(-3)) autoTargets.add(s.siteCode.toUpperCase());
-    } else {
-      for (const t of targetSites) autoTargets.add(t);
-    }
-
-    const codeItems: CodeItem[] = [];
-    for (const c of project.cells) {
-      const unlocked = !isAutoPlan || autoTargets.has(c.siteCode.toUpperCase());
-      if ((isLteOnly || fnId === 'pci_reuse') && c.tech === '4G' && c.lte?.pci != null) {
-        codeItems.push({ cell: c, carrier: `4G:${c.lte.earfcnDl ?? c.band}`, code: c.lte.pci, maxCode: 503, moClass: 'LNCEL', paramName: 'phyCellId', locked: !unlocked });
-      }
-      if ((isNrOnly || fnId === 'pci_reuse') && c.tech === '5G' && c.nr?.pci != null) {
-        codeItems.push({ cell: c, carrier: `5G:${c.nr.ssbArfcn ?? c.nr.arfcnDl ?? c.band}`, code: c.nr.pci, maxCode: 1007, moClass: 'NRCELL', paramName: 'physCellId', locked: !unlocked });
-      }
-      if (fnId === 'pci_reuse' && c.tech === '3G' && c.umts?.psc != null) {
-        codeItems.push({ cell: c, carrier: `3G:${c.umts.uarfcnDl ?? c.band}`, code: c.umts.psc, maxCode: 511, moClass: 'WCEL', paramName: 'PriScrCode', locked: false });
-      }
-    }
-
-    const res = solveCodeConflicts(runId, fnId, codeItems, project.relations, {
-      reuseDistKm: numParam(rawPolicy, 'reuseDistKm', 4.0),
-      enforceMod3: boolParam(rawPolicy, 'enforceMod3', true),
-      enforceMod4: boolParam(rawPolicy, 'enforceMod4', fnId === 'pci_opt_5g'),
-      enforceMod6: boolParam(rawPolicy, 'enforceMod6', false),
-      maxRetunes: numParam(rawPolicy, 'maxRetunes', 60),
-    });
-
-    const extraChanges: SonChangeItem[] = [];
-    if (isAutoPlan) {
-      const prachTargets = codeItems.filter((i) => !i.locked).map((i) => i.cell);
-      const prachRes = solvePrach(runId, fnId, prachTargets, project.relations, { reuseDistKm: 3.5, autoUpsizeNcs: true });
-      extraChanges.push(...prachRes.changes);
-    }
-
-    const allChanges = [...res.changes, ...extraChanges];
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [
-        isAutoPlan
-          ? `Locked live network and auto-planned ${autoTargets.size} target site(s): ${[...autoTargets].slice(0, 6).join(', ')}.`
-          : `Evaluated ${codeItems.length} cells with reuse distance ${numParam(rawPolicy, 'reuseDistKm', 4.0)} km.`,
-      ],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Collisions', before: res.before.collision, after: res.after.collision, delta: `${res.after.collision - res.before.collision}`, good: res.after.collision <= res.before.collision },
-        { label: 'Confusions', before: res.before.confusion, after: res.after.confusion, delta: `${res.after.confusion - res.before.confusion}`, good: res.after.confusion <= res.before.confusion },
-        { label: 'mod 3 Clashes', before: res.before.mod3, after: res.after.mod3, delta: `${res.after.mod3 - res.before.mod3}`, good: res.after.mod3 <= res.before.mod3 },
-        { label: 'Changes Proposed', before: 0, after: allChanges.length },
-      ],
-      changes: allChanges,
-      chartData: {
-        kind: 'bars',
-        title: 'PCI / Code Conflicts: Before vs After',
-        labels: ['Collisions', 'Confusions', 'mod 3', 'mod 4/6'],
-        seriesA: [res.before.collision, res.before.confusion, res.before.mod3, res.before.extra],
-        seriesB: [res.after.collision, res.after.confusion, res.after.mod3, res.after.extra],
-        seriesALabel: 'Before',
-        seriesBLabel: 'After',
-      },
-    };
-  }
-
-  // ---- 11/12/13. PRACH Optimizers ----
-  if (fnId === 'prach_opt' || fnId === 'prach_opt_5g' || fnId === 'prach_opt_lte') {
-    const targetCells = project.cells.filter((c) => {
-      if (fnId === 'prach_opt_lte') return c.tech === '4G' && c.lte?.rsi != null;
-      if (fnId === 'prach_opt_5g') return c.tech === '5G' && c.nr?.rsi != null;
-      return (c.tech === '4G' && c.lte?.rsi != null) || (c.tech === '5G' && c.nr?.rsi != null);
-    });
-    return solvePrach(runId, fnId, targetCells, project.relations, {
-      reuseDistKm: numParam(rawPolicy, 'reuseDistKm', 3.5),
-      autoUpsizeNcs: boolParam(rawPolicy, 'autoUpsizeNcs', true),
-    });
-  }
-
-  // ---- 14. BCCH Frequency Reuse Optimization (GFO) ----
-  if (fnId === 'bcch_gfo') {
-    const gsmCells = project.cells.filter((c) => c.tech === '2G' && c.gsm?.bcch != null);
-    const maxM = numParam(rawPolicy, 'reuseDistKm', 3.0) * 1000;
-    const avoidAdj = boolParam(rawPolicy, 'avoidAdjacent', true);
-    const bcchMap = new Map<string, number>();
-    for (const c of gsmCells) bcchMap.set(c.cellKey, c.gsm!.bcch!);
-    const countClashes = () => {
-      let co = 0, adj = 0;
-      for (let i = 0; i < gsmCells.length; i++) {
-        for (let j = i + 1; j < gsmCells.length; j++) {
-          const a = gsmCells[i], b = gsmCells[j];
-          if ((a.gsm!.band || 'GSM900') !== (b.gsm!.band || 'GSM900')) continue;
-          const dist = hasCoord(a) && hasCoord(b) ? haversineMeters(a.lat, a.lon, b.lat, b.lon) : Infinity;
-          if (a.siteKey !== b.siteKey && dist > maxM) continue;
-          const diff = Math.abs(bcchMap.get(a.cellKey)! - bcchMap.get(b.cellKey)!);
-          if (diff === 0) co++;
-          else if (avoidAdj && diff === 1) adj++;
-        }
-      }
-      return { co, adj };
-    };
-    const before = countClashes();
-    const changes: SonChangeItem[] = [];
-    for (const c of gsmCells) {
-      const band = c.gsm!.band || 'GSM900';
-      const minCh = band.includes('1800') ? 512 : 1;
-      const maxCh = band.includes('1800') ? 885 : 124;
-      const cur = bcchMap.get(c.cellKey)!;
-      const nbrCh = gsmCells
-        .filter((o) => o.cellKey !== c.cellKey && (o.gsm!.band || 'GSM900') === band && (o.siteKey === c.siteKey || (hasCoord(c) && hasCoord(o) && haversineMeters(c.lat, c.lon, o.lat, o.lon) <= maxM)))
-        .map((o) => bcchMap.get(o.cellKey)!);
-      const bad = nbrCh.some((n) => n === cur || (avoidAdj && Math.abs(n - cur) === 1));
-      if (!bad) continue;
-      let best = cur;
-      for (let ch = minCh; ch <= maxCh; ch++) {
-        if (nbrCh.every((n) => n !== ch && (!avoidAdj || Math.abs(n - ch) > 1))) { best = ch; break; }
-      }
-      if (best !== cur) {
-        bcchMap.set(c.cellKey, best);
-        changes.push(makeChange(runId, fnId, {
-          tech: '2G', targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-          action: 'UPDATE', moClass: 'TRX', parameter: 'initialFrequency',
-          previousValue: String(cur), proposedValue: String(best), rollbackValue: String(cur),
-          reason: `Reassigns GSM BCCH ${cur} → ${best} to eliminate co/adjacent interference within ${numParam(rawPolicy, 'reuseDistKm', 3.0)} km.`,
-          confidence: 'A', impactScore: 85,
-        }));
-      }
-    }
-    const after = countClashes();
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Optimized ${gsmCells.length} 2G GSM cells with BCCH adjacent-channel guard ${avoidAdj ? 'ON (±1 ARFCN)' : 'OFF'}.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Co-Channel Clashes', before: before.co, after: after.co, delta: `${after.co - before.co}`, good: after.co <= before.co },
-        { label: 'Adjacent Clashes', before: before.adj, after: after.adj, delta: `${after.adj - before.adj}`, good: after.adj <= before.adj },
-        { label: 'GSM Cells', before: gsmCells.length, after: gsmCells.length },
-        { label: 'Retunes Proposed', before: 0, after: changes.length },
-      ],
-      changes,
-      chartData: {
-        kind: 'bars', title: 'BCCH Reuse Conflicts: Before vs After',
-        labels: ['Co-Channel', 'Adjacent (±1)'],
-        seriesA: [before.co, before.adj], seriesB: [after.co, after.adj],
-        seriesALabel: 'Before', seriesBLabel: 'After',
-      },
-    };
-  }
-
-  // ---- 4. ANR (Multi-RAT) ----
-  if (fnId === 'anr') {
-    const maxM = numParam(rawPolicy, 'maxDistKm', 2.8) * 1000;
-    const addRecip = boolParam(rawPolicy, 'addReciprocal', true);
-    const maxPerCell = numParam(rawPolicy, 'maxPerCell', 6);
-    const relSet = new Set(project.relations.filter((r) => r.tgtCellKey).map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
-    const cellByKey = new Map(project.cells.map((c) => [c.cellKey, c]));
-    const changes: SonChangeItem[] = [];
-    const addedPerSrc = new Map<string, number>();
-    let missingRecip = 0, missingGeo = 0;
-
-    if (addRecip) {
-      for (const r of project.relations) {
-        if (!r.tgtCellKey || !['LNREL', 'NRREL', 'ADJS', 'ADJI', 'ADJG'].includes(r.type)) continue;
-        const back = `${r.tgtCellKey}|${r.srcCellKey}`;
-        if (relSet.has(back)) continue;
-        const tgt = cellByKey.get(r.tgtCellKey);
-        const src = cellByKey.get(r.srcCellKey);
-        if (!tgt || !src || (addedPerSrc.get(tgt.cellKey) ?? 0) >= maxPerCell) continue;
-        relSet.add(back);
-        addedPerSrc.set(tgt.cellKey, (addedPerSrc.get(tgt.cellKey) ?? 0) + 1);
-        missingRecip++;
-        changes.push(makeChange(runId, fnId, {
-          tech: tgt.tech, targetType: 'relation', targetKey: `${tgt.cellKey}->${src.cellKey}`, targetName: `${tgt.cellName} → ${src.cellName}`, siteKey: tgt.siteKey,
-          action: 'CREATE', moClass: r.type, parameter: 'reciprocalRelation',
-          previousValue: 'missing', proposedValue: `ADD ${r.type} (${tgt.cellName} → ${src.cellName})`, rollbackValue: 'delete relation',
-          reason: `One-way relation exists (${src.cellName} → ${tgt.cellName}); add missing return path.`, confidence: 'A', impactScore: 84,
-        }));
-      }
-    }
-
-    const byCarrier = new Map<string, Cell[]>();
-    for (const c of project.cells) if (hasCoord(c)) {
-      const k = `${c.tech}:${c.band}`;
-      const arr = byCarrier.get(k); if (arr) arr.push(c); else byCarrier.set(k, [c]);
-    }
-    for (const group of byCarrier.values()) {
-      for (let i = 0; i < group.length; i++) {
-        for (let j = i + 1; j < group.length; j++) {
-          const a = group[i], b = group[j];
-          if (a.siteKey === b.siteKey || !isFacing(a, b, maxM)) continue;
-          if (relSet.has(`${a.cellKey}|${b.cellKey}`)) continue;
-          if ((addedPerSrc.get(a.cellKey) ?? 0) >= maxPerCell) continue;
-          const dist = Math.round(haversineMeters(a.lat!, a.lon!, b.lat!, b.lon!));
-          relSet.add(`${a.cellKey}|${b.cellKey}`);
-          addedPerSrc.set(a.cellKey, (addedPerSrc.get(a.cellKey) ?? 0) + 1);
-          missingGeo++;
-          const mo = a.tech === '4G' ? 'LNREL' : a.tech === '5G' ? 'NRREL' : a.tech === '3G' ? 'ADJS' : 'ADJG';
-          changes.push(makeChange(runId, fnId, {
-            tech: a.tech, targetType: 'relation', targetKey: `${a.cellKey}->${b.cellKey}`, targetName: `${a.cellName} → ${b.cellName}`, siteKey: a.siteKey,
-            action: 'CREATE', moClass: mo, parameter: 'neighborRelation',
-            previousValue: 'missing', proposedValue: `ADD ${mo} (${dist} m)`, rollbackValue: 'delete relation',
-            reason: `Facing co-band cells ${dist} m apart have no configured relation.`, confidence: 'B', impactScore: 76,
-          }));
-          if (changes.length >= 120) break;
-        }
-        if (changes.length >= 120) break;
-      }
-      if (changes.length >= 120) break;
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Found ${missingRecip} missing reciprocal and ${missingGeo} facing co-band neighbor candidate(s) within ${numParam(rawPolicy, 'maxDistKm', 2.8)} km.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Missing Reciprocal', before: missingRecip, after: 0, good: true },
-        { label: 'Missing Facing', before: missingGeo, after: 0, good: true },
-        { label: 'Existing Relations', before: project.relations.length, after: project.relations.length + changes.length },
-        { label: 'Adds Proposed', before: 0, after: changes.length },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 5. ANR_5G (C_ANR & IPSec configuration) ----
-  if (fnId === 'anr_5g') {
-    const maxM = numParam(rawPolicy, 'maxDistKm', 2.5) * 1000;
-    const enableIpsec = boolParam(rawPolicy, 'enableIpsec', true);
-    const ikeProfile = strParam(rawPolicy, 'ikeProfile', 'IKEv2_5G_CORP');
-    const lte = project.cells.filter((c) => c.tech === '4G');
-    const nr = project.cells.filter((c) => c.tech === '5G');
-    const existingEndc = new Set(project.relations.filter((r) => r.type === 'ENDC' || r.type === 'LNRELGNBCELL').map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
-    const existingNr = new Set(project.relations.filter((r) => r.type === 'NRREL').map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
-    const changes: SonChangeItem[] = [];
-    let missingEndc = 0, missingNrNr = 0, ipsecMissing = 0;
-
-    for (const nc of nr) {
-      const hasAnchor = project.relations.some((r) => (r.type === 'ENDC' || r.type === 'LNRELGNBCELL') && r.tgtCellKey === nc.cellKey);
-      if (hasAnchor) continue;
-      const anchor = lte.find((lc) => lc.siteKey === nc.siteKey && (lc.band === 'B3' || lc.band === 'B7' || lc.band === 'B20') && lc.azimuthDeg === nc.azimuthDeg)
-        ?? lte.find((lc) => lc.siteKey === nc.siteKey);
-      if (!anchor) continue;
-      if (!existingEndc.has(`${anchor.cellKey}|${nc.cellKey}`)) {
-        missingEndc++;
-        changes.push(makeChange(runId, fnId, {
-          tech: 'ENDC', targetType: 'relation', targetKey: `${anchor.cellKey}->${nc.cellKey}`, targetName: `${anchor.cellName} ↔ ${nc.cellName}`, siteKey: nc.siteKey,
-          action: 'CREATE', moClass: 'LNRELGNBCELL', parameter: 'enDcRelation',
-          previousValue: 'missing anchor', proposedValue: `ADD LNRELGNBCELL (PCI ${nc.nr?.pci ?? '?'})`, rollbackValue: 'delete LNRELGNBCELL',
-          reason: `5G cell ${nc.cellName} lacks LTE EN-DC anchor relation from co-sited ${anchor.cellName}.`, confidence: 'A', impactScore: 94,
-        }));
-      }
-    }
-
-    for (let i = 0; i < nr.length; i++) {
-      for (let j = i + 1; j < nr.length; j++) {
-        const a = nr[i], b = nr[j];
-        if (a.siteKey === b.siteKey || !isFacing(a, b, maxM) || existingNr.has(`${a.cellKey}|${b.cellKey}`)) continue;
-        missingNrNr++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '5G', targetType: 'relation', targetKey: `${a.cellKey}->${b.cellKey}`, targetName: `${a.cellName} → ${b.cellName}`, siteKey: a.siteKey,
-          action: 'CREATE', moClass: 'NRREL', parameter: 'nrNeighbor',
-          previousValue: 'missing', proposedValue: 'ADD NRREL', rollbackValue: 'delete NRREL',
-          reason: `Facing NR-NR cells lack C_ANR relation.`, confidence: 'B', impactScore: 76,
-        }));
-        if (missingNrNr >= 30) break;
-      }
-      if (missingNrNr >= 30) break;
-    }
-
-    if (enableIpsec) {
-      const coveredNodes = new Set(son.transportLinks.filter((t) => t.ipsecEnabled).map((t) => t.srcNodeKey));
-      const nrNodes = [...new Set(nr.map((c) => c.nodeKey))];
-      let offset = son.ascPool.ipNextOffset + 50;
-      for (const nk of nrNodes) {
-        if (coveredNodes.has(nk)) continue;
-        ipsecMissing++;
-        const peerIp = nextIpFromCidr(son.ascPool.ipCidr, offset++);
-        const localIp = nextIpFromCidr(son.ascPool.ipCidr, offset++);
-        changes.push(makeChange(runId, fnId, {
-          tech: '5G', targetType: 'transport', targetKey: `IPSEC:${nk}`, targetName: nk.replace('NODE:', 'gNB '),
-          action: 'CONFIGURE_IPSEC', moClass: 'IPSEC', parameter: 'ikeProfile/cPlaneIp/certRef',
-          previousValue: 'no IPSec tunnel',
-          proposedValue: `profile=${ikeProfile}; localIp=${localIp}; peerIp=${peerIp}; certRef=<OPERATOR_CERT_ALIAS>`,
-          rollbackValue: 'disable IPSec profile',
-          reason: `5G node lacks verified IPSec tunnel for X2/Xn C_ANR control-plane security (placeholder cert alias, no secret embedded).`,
-          confidence: 'B', impactScore: 88,
-        }));
-        if (ipsecMissing >= 20) break;
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`C_ANR scanned ${nr.length} NR cell(s): ${missingEndc} missing LTE-NR anchor(s), ${missingNrNr} missing NR-NR pair(s), ${ipsecMissing} IPSec plan(s).`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Missing LTE-NR', before: missingEndc, after: 0, good: true },
-        { label: 'Missing NR-NR', before: missingNrNr, after: 0, good: true },
-        { label: 'IPSec Plans', before: ipsecMissing, after: 0, good: true },
-        { label: 'Total Actions', before: 0, after: changes.length },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 6. ANR_4G IRAT (LTE-WCDMA, LTE-GSM) ----
-  if (fnId === 'anr_4g_irat') {
-    const maxM = numParam(rawPolicy, 'maxDistKm', 2.2) * 1000;
-    const incW = boolParam(rawPolicy, 'includeWcdma', true);
-    const incG = boolParam(rawPolicy, 'includeGsm', true);
-    const lte = project.cells.filter((c) => c.tech === '4G');
-    const umts = project.cells.filter((c) => c.tech === '3G');
-    const gsm = project.cells.filter((c) => c.tech === '2G');
-    const relSet = new Set(project.relations.filter((r) => r.tgtCellKey).map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
-    const changes: SonChangeItem[] = [];
-    let wCount = 0, gCount = 0;
-
-    if (incW) {
-      for (const lc of lte) {
-        const tgt = umts.find((uc) => uc.siteKey === lc.siteKey && (lc.azimuthDeg === null || uc.azimuthDeg === null || angleDiffDeg(lc.azimuthDeg, uc.azimuthDeg) <= 35))
-          ?? umts.find((uc) => hasCoord(lc) && hasCoord(uc) && haversineMeters(lc.lat, lc.lon, uc.lat, uc.lon) <= maxM && isFacing(lc, uc, maxM));
-        if (!tgt || relSet.has(`${lc.cellKey}|${tgt.cellKey}`)) continue;
-        relSet.add(`${lc.cellKey}|${tgt.cellKey}`);
-        wCount++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: `${lc.cellKey}->${tgt.cellKey}`, targetName: `${lc.cellName} → ${tgt.cellName}`, siteKey: lc.siteKey,
-          action: 'CREATE', moClass: 'LNHOW', parameter: 'uarfcnDl/psc',
-          previousValue: 'missing IRAT', proposedValue: `ADD LTE→WCDMA (UARFCN ${tgt.umts?.uarfcnDl ?? '?'}, PSC ${tgt.umts?.psc ?? '?'})`, rollbackValue: 'delete LNHOW/LNRELW',
-          reason: `Adds CSFB/coverage fallback LTE→WCDMA relation to co-sited/facing 3G sector.`, confidence: 'A', impactScore: 80,
-        }));
-        if (wCount >= 40) break;
-      }
-    }
-    if (incG) {
-      for (const lc of lte) {
-        const tgt = gsm.find((gc) => gc.siteKey === lc.siteKey && (lc.azimuthDeg === null || gc.azimuthDeg === null || angleDiffDeg(lc.azimuthDeg, gc.azimuthDeg) <= 35))
-          ?? gsm.find((gc) => hasCoord(lc) && hasCoord(gc) && haversineMeters(lc.lat, lc.lon, gc.lat, gc.lon) <= maxM && isFacing(lc, gc, maxM));
-        if (!tgt || relSet.has(`${lc.cellKey}|${tgt.cellKey}`)) continue;
-        relSet.add(`${lc.cellKey}|${tgt.cellKey}`);
-        gCount++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: `${lc.cellKey}->${tgt.cellKey}`, targetName: `${lc.cellName} → ${tgt.cellName}`, siteKey: lc.siteKey,
-          action: 'CREATE', moClass: 'LNHOG', parameter: 'bcch/bsic',
-          previousValue: 'missing IRAT', proposedValue: `ADD LTE→GSM (BCCH ${tgt.gsm?.bcch ?? '?'}, LAC ${tgt.gsm?.lac ?? '?'})`, rollbackValue: 'delete LNHOG/LNRELG',
-          reason: `Adds fallback LTE→GSM relation to co-sited/facing 2G sector.`, confidence: 'A', impactScore: 76,
-        }));
-        if (gCount >= 40) break;
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`IRAT discovery proposed ${wCount} LTE→WCDMA and ${gCount} LTE→GSM neighbor relation(s).`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'LTE-WCDMA Adds', before: 0, after: wCount },
-        { label: 'LTE-GSM Adds', before: 0, after: gCount },
-        { label: '3G Cells Available', before: umts.length, after: umts.length },
-        { label: '2G Cells Available', before: gsm.length, after: gsm.length },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 7. ANR_4G Blacklisting and Cleanup (LTE-LTE) ----
-  if (fnId === 'anr_4g_cleanup') {
-    const noHoDays = numParam(rawPolicy, 'noHoDays', 14);
-    const farM = numParam(rawPolicy, 'farDistKm', 4.0) * 1000;
-    const minHoSrPct = numParam(rawPolicy, 'minHoSrPct', 85);
-    const minAttempts = numParam(rawPolicy, 'minAttempts', 25);
-    const cellByKey = new Map(project.cells.map((c) => [c.cellKey, c]));
-    const statMap = new Map<string, NeighborHoStat>();
-    for (const s of son.neighborHoStats) statMap.set(`${s.srcCellKey}|${s.tgtCellKey}`, s);
-
-    const changes: SonChangeItem[] = [];
-    let staleCount = 0, farCount = 0, blacklistCount = 0;
-
-    for (const r of project.relations) {
-      if (r.type !== 'LNREL') continue;
-      const src = cellByKey.get(r.srcCellKey);
-      const tgt = r.tgtCellKey ? cellByKey.get(r.tgtCellKey) : undefined;
-      if (!src || !tgt) continue;
-      const st = statMap.get(`${r.srcCellKey}|${r.tgtCellKey}`);
-      const dist = hasCoord(src) && hasCoord(tgt) ? haversineMeters(src.lat, src.lon, tgt.lat, tgt.lon) : 0;
-      const attempts = st?.hoAttempts ?? r.hoAttempts;
-      const succ = st?.hoSuccesses ?? r.hoSuccesses;
-      const hoSr = attempts && attempts > 0 && succ !== undefined ? (100 * succ) / attempts : null;
-
-      if (attempts !== undefined && attempts >= minAttempts && hoSr !== null && hoSr < minHoSrPct && !r.blocked) {
-        blacklistCount++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: r.id, targetName: `${src.cellName} → ${tgt.cellName}`, siteKey: src.siteKey,
-          action: 'BLACKLIST', moClass: 'LNREL', parameter: 'handoverAllowed',
-          previousValue: 'allowed', proposedValue: 'forbidden (blacklist)', rollbackValue: 'allowed',
-          reason: `Chronic HO failures: ${hoSr.toFixed(1)}% SR over ${attempts} attempts (< ${minHoSrPct}% threshold).`,
-          confidence: 'A', impactScore: 91,
-        }));
-      } else if (dist > farM && (attempts === undefined || attempts < 5)) {
-        farCount++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: r.id, targetName: `${src.cellName} → ${tgt.cellName}`, siteKey: src.siteKey,
-          action: 'DELETE', moClass: 'LNREL', parameter: 'LNREL',
-          previousValue: 'configured', proposedValue: 'DELETE (far overshooter)', rollbackValue: 'recreate LNREL',
-          reason: `Relation spans ${(dist / 1000).toFixed(2)} km (> ${numParam(rawPolicy, 'farDistKm', 4.0)} km limit) with negligible HO traffic.`,
-          confidence: 'B', impactScore: 74,
-        }));
-      } else if (attempts === 0 && (r.noHoDays ?? st?.periodDays ?? noHoDays) >= noHoDays) {
-        staleCount++;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: r.id, targetName: `${src.cellName} → ${tgt.cellName}`, siteKey: src.siteKey,
-          action: 'DELETE', moClass: 'LNREL', parameter: 'LNREL',
-          previousValue: 'active (0 HO)', proposedValue: 'DELETE (stale)', rollbackValue: 'recreate LNREL',
-          reason: `Zero handover attempts observed across ≥ ${noHoDays} days.`,
-          confidence: 'A', impactScore: 68,
-        }));
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: readiness.status, missingInputs: readiness.missing,
-      notes: [`Audited ${project.relations.filter((r) => r.type === 'LNREL').length} LTE-LTE relation(s).`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Blacklist Targets', before: blacklistCount, after: 0, good: true },
-        { label: 'Stale Zero-HO', before: staleCount, after: 0, good: true },
-        { label: 'Far Overshooters', before: farCount, after: 0, good: true },
-        { label: 'Cleanup Actions', before: 0, after: changes.length },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 15. MRO (Intra-Inter Frequency LTE) ----
-  if (fnId === 'mro_lte') {
-    const maxStep = numParam(rawPolicy, 'maxStepDb', 2);
-    const thresh = numParam(rawPolicy, 'earlyLateThresh', 15);
-    const incInter = boolParam(rawPolicy, 'includeInterFreq', true);
-    const cellByKey = new Map(project.cells.map((c) => [c.cellKey, c]));
-    const changes: SonChangeItem[] = [];
-    let earlyHits = 0, lateHits = 0, ppHits = 0, interHits = 0;
-
-    for (const s of son.neighborHoStats) {
-      const src = cellByKey.get(s.srcCellKey);
-      const tgt = cellByKey.get(s.tgtCellKey);
-      if (!src || !tgt || src.tech !== '4G') continue;
-      if (s.interFreq && !incInter) continue;
-
-      const tooLate = s.tooLate ?? 0;
-      const tooEarly = s.tooEarly ?? 0;
-      const pp = s.pingPong ?? 0;
-
-      if (tooLate >= thresh && tooLate >= tooEarly && tooLate >= pp) {
-        lateHits++;
-        if (s.interFreq) {
-          interHits++;
-          const prev = src.lte?.a5Threshold1Dbm ?? -116;
-          const next = Math.min(-95, prev + maxStep);
-          changes.push(makeChange(runId, fnId, {
-            tech: '4G', targetType: 'cell', targetKey: src.cellKey, targetName: src.cellName, siteKey: src.siteKey,
-            action: 'UPDATE', moClass: 'LNHOIF', parameter: 'threshold3InterFreq',
-            previousValue: `${prev} dBm`, proposedValue: `${next} dBm`, rollbackValue: `${prev} dBm`,
-            reason: `Inter-freq too-late HO (${tooLate} events to ${tgt.cellName}); trigger inter-freq measurement earlier.`,
-            confidence: 'A', impactScore: 86,
-          }));
-        } else {
-          const prev = src.lte?.a3OffsetDb ?? 2;
-          const next = Math.max(-2, prev - maxStep);
-          changes.push(makeChange(runId, fnId, {
-            tech: '4G', targetType: 'relation', targetKey: `${src.cellKey}->${tgt.cellKey}`, targetName: `${src.cellName} → ${tgt.cellName}`, siteKey: src.siteKey,
-            action: 'UPDATE', moClass: 'LNREL', parameter: 'cellIndOffNeigh',
-            previousValue: `${prev} dB`, proposedValue: `${prev + maxStep} dB`, rollbackValue: `${prev} dB`,
-            reason: `Too-late HO (${tooLate} events); raise neighbor CIO +${maxStep} dB to hand over earlier (equivalent A3→${next} dB).`,
-            confidence: 'A', impactScore: 88,
-          }));
-        }
-      } else if (tooEarly >= thresh && tooEarly > tooLate && tooEarly >= pp) {
-        earlyHits++;
-        const prev = 0;
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'relation', targetKey: `${src.cellKey}->${tgt.cellKey}`, targetName: `${src.cellName} → ${tgt.cellName}`, siteKey: src.siteKey,
-          action: 'UPDATE', moClass: 'LNREL', parameter: 'cellIndOffNeigh',
-          previousValue: `${prev} dB`, proposedValue: `${prev - maxStep} dB`, rollbackValue: `${prev} dB`,
-          reason: `Too-early HO (${tooEarly} events to ${tgt.cellName}); tighten CIO by -${maxStep} dB.`,
-          confidence: 'A', impactScore: 85,
-        }));
-      } else if (pp >= thresh) {
-        ppHits++;
-        const prevHys = src.lte?.hysA3Db ?? 1;
-        const nextHys = Math.min(6, prevHys + 1);
-        changes.push(makeChange(runId, fnId, {
-          tech: '4G', targetType: 'cell', targetKey: src.cellKey, targetName: src.cellName, siteKey: src.siteKey,
-          action: 'UPDATE', moClass: 'LNHOIF', parameter: 'hysA3Offset',
-          previousValue: `${prevHys} dB`, proposedValue: `${nextHys} dB`, rollbackValue: `${prevHys} dB`,
-          reason: `Ping-pong HO (${pp} events with ${tgt.cellName}); raise hysteresis +1 dB (keep TTT ≥ 320 ms).`,
-          confidence: 'B', impactScore: 79,
-        }));
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Analyzed ${son.neighborHoStats.length} HO pair records (bounded step ±${maxStep} dB).`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Too-Late Events', before: lateHits, after: 0, good: true },
-        { label: 'Too-Early Events', before: earlyHits, after: 0, good: true },
-        { label: 'Ping-Pong Pairs', before: ppHits, after: 0, good: true },
-        { label: 'Inter-Freq Fixes', before: interHits, after: 0, good: true },
-      ],
-      changes,
-      chartData: {
-        kind: 'bars', title: 'LTE MRO Failure Classification',
-        labels: ['Too-Late', 'Too-Early', 'Ping-Pong', 'Inter-Freq'],
-        seriesA: [lateHits, earlyHits, ppHits, interHits],
-        seriesALabel: 'Pairs Flagged',
-      },
-    };
-  }
-
-  // ---- 16. MLB WCDMA ----
-  if (fnId === 'mlb_wcdma') {
-    const highLoad = numParam(rawPolicy, 'highLoadPct', 75);
-    const lowLoad = numParam(rawPolicy, 'lowLoadPct', 45);
-    const umts = project.cells.filter((c) => c.tech === '3G');
-    const avgLoad = new Map<string, { dlPwr: number; code: number; rtwp: number; n: number }>();
-    for (const p of son.hourlyProfiles) {
-      const c = umts.find((u) => u.cellKey === p.cellKey);
-      if (!c) continue;
-      const cur = avgLoad.get(c.cellKey) ?? { dlPwr: 0, code: 0, rtwp: 0, n: 0 };
-      cur.dlPwr += p.dlPowerPct ?? 0; cur.code += p.codeUtilPct ?? 0; cur.rtwp += p.rtwpDbm ?? -102; cur.n++;
-      avgLoad.set(c.cellKey, cur);
-    }
-
-    const changes: SonChangeItem[] = [];
-    let congested = 0;
-    for (const c of umts) {
-      const l = avgLoad.get(c.cellKey);
-      if (!l || l.n === 0) continue;
-      const pwr = l.dlPwr / l.n;
-      const code = l.code / l.n;
-      const rtwp = l.rtwp / l.n;
-      if (pwr >= highLoad || code >= highLoad || rtwp > -94) {
-        congested++;
-        const ltePartner = project.cells.find((x) => x.tech === '4G' && x.siteKey === c.siteKey);
-        changes.push(makeChange(runId, fnId, {
-          tech: '3G', targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-          action: 'UPDATE', moClass: 'WCEL', parameter: 'AbsPrioCellReselec/Qoffset',
-          previousValue: `DL_PWR=${pwr.toFixed(0)}%; Code=${code.toFixed(0)}%; RTWP=${rtwp.toFixed(1)} dBm`,
-          proposedValue: ltePartner ? `Offload to ${ltePartner.cellName} (Qoffset -4 dB, target < ${lowLoad}%)` : `Reduce CPICH -1.5 dB / tighten admission`,
-          rollbackValue: 'restore baseline Qoffset',
-          reason: `WCDMA cell exceeds congestion guardrail (${highLoad}% DL power/code or -94 dBm RTWP).`,
-          confidence: 'A', impactScore: 84,
-        }));
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Evaluated ${avgLoad.size} WCDMA cell(s) with hourly load/power/code-tree telemetry.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Congested 3G Cells', before: congested, after: 0, good: true },
-        { label: 'Cells Profiled', before: avgLoad.size, after: avgLoad.size },
-        { label: 'Offload Plans', before: 0, after: changes.length },
-        { label: 'Target Headroom', before: `${highLoad}%`, after: `${lowLoad}%` },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 17. Crossed Antenna Detection (CAD — 2G/3G/4G) ----
-  if (fnId === 'cad') {
-    const minHo = numParam(rawPolicy, 'minHoAttempts', 100);
-    const minGain = numParam(rawPolicy, 'minConfidencePct', 15);
-    const cellByKey = new Map(project.cells.map((c) => [c.cellKey, c]));
-    const sitesByKey = new Map<string, Cell[]>();
-    for (const c of project.cells) {
-      if (!['2G', '3G', '4G'].includes(c.tech) || c.azimuthDeg === null || !hasCoord(c)) continue;
-      const key = `${c.siteKey}|${c.tech}|${c.band}`;
-      const arr = sitesByKey.get(key); if (arr) arr.push(c); else sitesByKey.set(key, [c]);
-    }
-
-    const hoBySrc = new Map<string, NeighborHoStat[]>();
-    for (const s of son.neighborHoStats) {
-      const arr = hoBySrc.get(s.srcCellKey); if (arr) arr.push(s); else hoBySrc.set(s.srcCellKey, [s]);
-    }
-
-    const changes: SonChangeItem[] = [];
-    const chartLabels: string[] = [];
-    const chartBase: number[] = [];
-    const chartSwap: number[] = [];
-    let sitesChecked = 0;
-
-    for (const group of sitesByKey.values()) {
-      if (group.length !== 3) continue;
-      const totalAtt = group.reduce((sum, c) => sum + (hoBySrc.get(c.cellKey) ?? []).reduce((a, b) => a + b.hoAttempts, 0), 0);
-      if (totalAtt < minHo) continue;
-      sitesChecked++;
-
-      const scoreAssign = (azimuths: number[]) => {
-        let weightedCos = 0, wSum = 0;
-        group.forEach((c, i) => {
-          for (const st of hoBySrc.get(c.cellKey) ?? []) {
-            const tgt = cellByKey.get(st.tgtCellKey);
-            if (!tgt || !hasCoord(tgt) || tgt.siteKey === c.siteKey) continue;
-            const brng = bearingDegrees(c.lat!, c.lon!, tgt.lat, tgt.lon);
-            const diff = angleDiffDeg(azimuths[i], brng);
-            weightedCos += Math.cos((diff * Math.PI) / 180) * st.hoAttempts;
-            wSum += st.hoAttempts;
-          }
-        });
-        return wSum > 0 ? (weightedCos / wSum) : 0;
-      };
-
-      const origAz = group.map((c) => c.azimuthDeg!);
-      const baseScore = scoreAssign(origAz);
-      const perms = [[0, 2, 1], [1, 0, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]];
-      let bestPerm: number[] | null = null;
-      let bestScore = baseScore;
-      for (const p of perms) {
-        const sc = scoreAssign(p.map((idx) => origAz[idx]));
-        if (sc > bestScore) { bestScore = sc; bestPerm = p; }
-      }
-      const gainPct = Math.round(((bestScore - baseScore) / 2) * 100);
-      if (bestPerm && gainPct >= minGain) {
-        const swapped = group.filter((_, i) => bestPerm![i] !== i).map((c) => c.cellName);
-        chartLabels.push(`${group[0].siteCode} (${group[0].band})`);
-        chartBase.push(Math.round(Math.max(0, (baseScore + 1) * 50)));
-        chartSwap.push(Math.round(Math.max(0, (bestScore + 1) * 50)));
-        changes.push(makeChange(runId, fnId, {
-          tech: group[0].tech, targetType: 'site', targetKey: group[0].siteKey, targetName: `${group[0].siteCode} ${group[0].band}`, siteKey: group[0].siteKey,
-          action: 'CHECKLIST', moClass: 'ANTENNA_FEEDER', parameter: 'sectorMapping',
-          previousValue: group.map((c, i) => `${c.cellName.split('_').pop()}=${origAz[i]}°`).join(', '),
-          proposedValue: group.map((c, i) => `${c.cellName.split('_').pop()}→${origAz[bestPerm![i]]}°`).join(', '),
-          rollbackValue: 'keep current feeder wiring',
-          reason: `HO bearing alignment jumps +${gainPct}% when swapping ${swapped.join(' ↔ ')} (${totalAtt} HO samples).`,
-          confidence: gainPct >= 30 ? 'A' : 'B',
-          impactScore: Math.min(99, 60 + gainPct),
-        }));
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Scored ${sitesChecked} 3-sector site/band groups against neighbor handover bearings.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Sites Screened', before: sitesChecked, after: sitesChecked },
-        { label: 'Suspected Swaps', before: changes.length, after: changes.length, good: changes.length === 0 },
-        { label: 'Min HO Samples', before: minHo, after: minHo },
-        { label: 'Gain Threshold', before: `${minGain}%`, after: `${minGain}%` },
-      ],
-      changes,
-      chartData: chartLabels.length > 0 ? {
-        kind: 'bars', title: 'CAD Bearing Alignment Score (%)',
-        labels: chartLabels.slice(0, 8), seriesA: chartBase.slice(0, 8), seriesB: chartSwap.slice(0, 8),
-        seriesALabel: 'Current Wiring', seriesBLabel: 'Suggested Swap', unit: '%',
-      } : undefined,
-    };
-  }
-
-  // ---- 18. NCDO (New Cell Detection and Orchestration — 2G/3G/4G/5G) ----
-  if (fnId === 'ncdo') {
-    const base = son.baselineSnapshot!;
-    const reqCoords = boolParam(rawPolicy, 'requireCoords', true);
-    const reqNbrs = boolParam(rawPolicy, 'requireNeighbors', true);
-    const baseMap = new Map(base.cells.map((b) => [b.cellKey, b]));
-    const relCounts = new Map<string, number>();
-    for (const r of project.relations) relCounts.set(r.srcCellKey, (relCounts.get(r.srcCellKey) ?? 0) + 1);
-    const changes: SonChangeItem[] = [];
-    let newCells = 0, paramDrift = 0;
-
-    for (const c of project.cells) {
-      const b = baseMap.get(c.cellKey);
-      if (!b) {
-        newCells++;
-        const tasks: string[] = [];
-        if (reqCoords && !hasCoord(c)) tasks.push('add CSDB coords');
-        if (reqNbrs && (relCounts.get(c.cellKey) ?? 0) === 0) tasks.push('run ANR');
-        tasks.push('verify PCI/PRACH');
-        tasks.push('72h KPI watch');
-        changes.push(makeChange(runId, fnId, {
-          tech: c.tech, targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-          action: 'CHECKLIST', moClass: c.tech === '4G' ? 'LNCEL' : c.tech === '5G' ? 'NRCELL' : c.tech === '3G' ? 'WCEL' : 'BTS',
-          parameter: 'orchestrationChecklist',
-          previousValue: 'not in baseline',
-          proposedValue: tasks.join(' → '),
-          rollbackValue: 'mark exception',
-          reason: `New ${c.tech} cell detected since baseline "${base.label}".`,
-          confidence: 'A', impactScore: 86,
-        }));
-      } else {
-        const curCode = c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? c.gsm?.bcch ?? null;
-        if (b.pciOrPscOrBcch != null && curCode != null && b.pciOrPscOrBcch !== curCode) {
-          paramDrift++;
-          changes.push(makeChange(runId, fnId, {
-            tech: c.tech, targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-            action: 'CHECKLIST', moClass: 'AUDIT', parameter: 'codeDrift',
-            previousValue: String(b.pciOrPscOrBcch), proposedValue: `${curCode} (verify external nbrs)`, rollbackValue: String(b.pciOrPscOrBcch),
-            reason: `Radio identity changed since baseline "${base.label}".`,
-            confidence: 'B', impactScore: 72,
-          }));
-        }
-      }
-    }
-
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Compared ${project.cells.length} live cell(s) against baseline "${base.label}" (${base.cells.length} cells).`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'New Cells', before: 0, after: newCells },
-        { label: 'Param Drift', before: 0, after: paramDrift },
-        { label: 'Baseline Cells', before: base.cells.length, after: project.cells.length },
-        { label: 'Tasks Created', before: 0, after: changes.length },
-      ],
-      changes,
-    };
-  }
-
-  // ---- 19. Energy Saving Management 4G/5G ----
-  if (fnId === 'energy_saving') {
-    const sleepPrb = numParam(rawPolicy, 'sleepPrbPct', 18);
-    const wakePrb = numParam(rawPolicy, 'wakePrbPct', 55);
-    const minHours = numParam(rawPolicy, 'minSleepHours', 4);
-    const hourBuckets = new Map<string, number[][]>(); // cellKey -> [24 arrays]
-    for (const p of son.hourlyProfiles) {
-      if (p.prbDlPct == null) continue;
-      const h = new Date(p.ts).getUTCHours();
-      let arr = hourBuckets.get(p.cellKey);
-      if (!arr) { arr = Array.from({ length: 24 }, () => []); hourBuckets.set(p.cellKey, arr); }
-      arr[h].push(p.prbDlPct);
-    }
-
-    const isCapacityLayer = (c: Cell) => ['B7', 'B3', 'B40', 'B41', 'n78', 'n77'].includes(c.band);
-    const activeAlarm = new Set(son.alarms.filter((a) => a.active).map((a) => a.cellKey));
-    const changes: SonChangeItem[] = [];
-    let totalHoursSaved = 0;
-    const netHourlyAvg = Array(24).fill(0);
-    const netHourlyCount = Array(24).fill(0);
-
-    for (const c of project.cells) {
-      if (c.tech !== '4G' && c.tech !== '5G') continue;
-      const buckets = hourBuckets.get(c.cellKey);
-      if (!buckets) continue;
-      const hourlyAvg = buckets.map((b) => (b.length ? b.reduce((a, v) => a + v, 0) / b.length : 100));
-      hourlyAvg.forEach((v, h) => { if (v < 100) { netHourlyAvg[h] += v; netHourlyCount[h]++; } });
-      if (!isCapacityLayer(c) || activeAlarm.has(c.cellKey)) continue;
-      const anchor = project.cells.find((x) => x.siteKey === c.siteKey && x.tech === '4G' && x.band === 'B20' && x.azimuthDeg === c.azimuthDeg);
-      if (!anchor) continue;
-      const anchorBuckets = hourBuckets.get(anchor.cellKey);
-      const anchorAvg = anchorBuckets ? anchorBuckets.map((b) => (b.length ? b.reduce((a, v) => a + v, 0) / b.length : 0)) : Array(24).fill(0);
-
-      const eligible = Array<boolean>(24).fill(false);
-      let sleepCount = 0;
-      for (let h = 0; h < 24; h++) {
-        if (hourlyAvg[h] <= sleepPrb && anchorAvg[h] + hourlyAvg[h] * 0.65 <= wakePrb) {
-          eligible[h] = true;
-          sleepCount++;
-        }
-      }
-      // Find the longest contiguous cyclic sleep window across midnight (capped at 24h)
-      let bestStart = 0;
-      let bestLen = 0;
-      if (sleepCount === 24) {
-        bestStart = 0;
-        bestLen = 24;
-      } else {
-        let curStart = 0;
-        let curLen = 0;
-        for (let i = 0; i < 48; i++) {
-          if (eligible[i % 24]) {
-            if (curLen === 0) curStart = i % 24;
-            curLen++;
-            if (curLen > bestLen && curLen <= 24) {
-              bestLen = curLen;
-              bestStart = curStart;
-            }
-          } else {
-            curLen = 0;
-          }
-        }
-      }
-      if (bestLen >= minHours) {
-        totalHoursSaved += bestLen;
-        const winStart = String(bestStart).padStart(2, '0') + ':00';
-        const winEnd = String((bestStart + bestLen) % 24).padStart(2, '0') + ':00';
-        changes.push(makeChange(runId, fnId, {
-          tech: c.tech, targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-          action: 'SCHEDULE', moClass: c.tech === '5G' ? 'NRCELL' : 'LNCEL_FDD', parameter: 'energySavingWindow',
-          previousValue: 'always on (24h/day)',
-          proposedValue: bestLen === 24
-            ? `SLEEP 00:00-24:00 UTC (24h/day); wake≥${wakePrb}% on ${anchor.band}`
-            : `SLEEP ${winStart}-${winEnd} UTC (${bestLen}h/day); wake≥${wakePrb}% on ${anchor.band}`,
-          rollbackValue: 'disable ES schedule',
-          reason: `Capacity layer PRB ≤ ${sleepPrb}% for ${bestLen}h contiguous; co-sector anchor ${anchor.cellName} stays below ${wakePrb}% after offload.`,
-          confidence: 'A', impactScore: Math.min(95, 55 + bestLen * 4),
-        }));
-      }
-    }
-
-    const curve = netHourlyAvg.map((s, h) => (netHourlyCount[h] ? Number((s / netHourlyCount[h]).toFixed(1)) : 0));
-    return {
-      id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-      notes: [`Screened ${hourBuckets.size} cell(s) with hourly PRB profiles; avoided active-alarm cells.`],
-      paramsUsed: rawPolicy,
-      metrics: [
-        { label: 'Cells Eligible', before: 0, after: changes.length },
-        { label: 'Cell-Hours Saved / Day', before: 0, after: totalHoursSaved, good: totalHoursSaved > 0 },
-        { label: 'Sleep Trigger', before: `${sleepPrb}%`, after: `${sleepPrb}%` },
-        { label: 'Anchor Wake Limit', before: `${wakePrb}%`, after: `${wakePrb}%` },
-      ],
-      changes,
-      chartData: {
-        kind: 'hourly', title: 'Average Hourly PRB Load vs Sleep Threshold',
-        labels: Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}h`),
-        seriesA: curve, seriesB: Array(24).fill(sleepPrb),
-        seriesALabel: 'Avg PRB (%)', seriesBLabel: 'Sleep Trigger (%)', unit: '%',
-      },
-    };
-  }
-
-  // ---- 20. 5G Sleeping Cell Detection and Resolution ----
-  const zeroHours = numParam(rawPolicy, 'zeroHours', 3);
-  const nbrBusyUsers = numParam(rawPolicy, 'neighborBusyUsers', 8);
-  const nrCells = project.cells.filter((c) => c.tech === '5G');
-  const activeAlarmsByCell = new Map(son.alarms.filter((a) => a.active).map((a) => [a.cellKey, a]));
-  const profByCell = new Map<string, typeof son.hourlyProfiles>();
-  for (const p of son.hourlyProfiles) {
-    const arr = profByCell.get(p.cellKey); if (arr) arr.push(p); else profByCell.set(p.cellKey, [p]);
-  }
-  const changes: SonChangeItem[] = [];
-  let sleeping = 0, lockedOrMaint = 0, outageAlarmed = 0;
-
-  for (const c of nrCells) {
-    const prof = (profByCell.get(c.cellKey) ?? []).slice().sort((a, b) => a.ts.localeCompare(b.ts));
-    if (!prof.length) continue;
-    // Count trailing consecutive zero-user/zero-traffic hours
-    let tailZero = 0;
-    for (let i = prof.length - 1; i >= 0; i--) {
-      const users = (prof[i].sgnbUsers ?? prof[i].rrcUsers ?? 0);
-      const traf = prof[i].trafficMb ?? 0;
-      if (users === 0 && traf <= 0.01) tailZero++; else break;
-    }
-    if (tailZero < zeroHours) continue;
-
-    const alarm = activeAlarmsByCell.get(c.cellKey);
-    if (c.adminState === 'Locked' || c.adminState === 'ShuttingDown' || alarm?.maintenanceFlag) {
-      lockedOrMaint++;
-      continue;
-    }
-    if (alarm) {
-      outageAlarmed++;
-      continue;
-    }
-    // Check co-sector LTE/NR neighbor activity to rule out genuine zero-demand site
-    const coSector = project.cells.find((x) => x.siteKey === c.siteKey && x.tech === '4G' && x.azimuthDeg === c.azimuthDeg);
-    const coProf = coSector ? (profByCell.get(coSector.cellKey) ?? []).slice(-tailZero) : [];
-    const nbrUsersAvg = coProf.length ? coProf.reduce((a, b) => a + (b.rrcUsers ?? 0), 0) / coProf.length : nbrBusyUsers + 5;
-    if (nbrUsersAvg < nbrBusyUsers) continue;
-
-    sleeping++;
-    changes.push(makeChange(runId, fnId, {
-      tech: '5G', targetType: 'cell', targetKey: c.cellKey, targetName: c.cellName, siteKey: c.siteKey,
-      action: 'RESET', moClass: 'NRCELL', parameter: 'administrativeState',
-      previousValue: `Unlocked, 0 users for ${tailZero}h (no alarms)`,
-      proposedValue: 'SOFT_RESET → LOCK/UNLOCK cycle → verify Xn/SgNB Add',
-      rollbackValue: 'hold locked & escalate field dispatch',
-      reason: `True sleeping cell: ${tailZero}h zero users/traffic while co-sector ${coSector?.cellName ?? 'neighbor'} carries ~${Math.round(nbrUsersAvg)} users. Zero active alarms.`,
-      confidence: 'A', impactScore: 97,
-    }));
-  }
-
+  const after = count();
   return {
-    id: runId, functionId: fnId, runAt: now, readinessStatus: 'ready', missingInputs: [],
-    notes: [
-      `Screened ${nrCells.length} 5G NR cell(s): isolated ${sleeping} true sleeping cell(s), excluded ${lockedOrMaint} locked/maintenance and ${outageAlarmed} alarmed outage(s).`,
-    ],
-    paramsUsed: rawPolicy,
-    metrics: [
-      { label: 'Sleeping Cells', before: sleeping, after: 0, good: sleeping === 0 },
-      { label: 'Excluded (Lock/Maint)', before: lockedOrMaint, after: lockedOrMaint },
-      { label: 'Excluded (Alarmed)', before: outageAlarmed, after: outageAlarmed },
-      { label: 'NR Cells Screened', before: nrCells.length, after: nrCells.length },
-    ],
     changes,
-    chartData: {
-      kind: 'bars', title: '5G Zero-Traffic Cell Triage',
-      labels: ['True Sleeping', 'Lock / Maint', 'Outage Alarm'],
-      seriesA: [sleeping, lockedOrMaint, outageAlarmed],
-      seriesALabel: 'Cells',
-    },
+    metrics: [cmp('Co-Channel Clashes', before.co, after.co), cmp('Adjacent Clashes', before.adj, after.adj), cmp('Same BCCH and BSIC', before.id, after.id), { label: 'Retunes Proposed', before: 0, after: changes.length }],
+    notes: [`Evaluated ${plural(cells.length, 'GSM cell')}.`, allowed.size ? `Only your ${allowed.size} channels were used.` : 'Only BCCH channels already in use were considered. Enter your channel list to allow others.', 'Traffic channels are not in the data and were not checked.', guard ? '' : 'Adjacent channels are counted but not changed.', stuck ? `${plural(stuck, 'cell')} found no clean channel or BSIC.` : ''].filter(Boolean),
+    chartData: { kind: 'bars', title: 'BCCH conflicts', labels: ['Co-channel', 'Adjacent', 'BCCH and BSIC'], seriesA: [before.co, before.adj, before.id], seriesB: [after.co, after.adj, after.id], seriesALabel: 'Before', seriesBLabel: 'After' },
+  };
+}
+
+const relClass = (a: Cell, b: Cell): string => (a.tech === '4G' ? (b.tech === '4G' ? 'LNREL' : 'LNRELGNBCELL') : a.tech === '5G' ? 'NRREL'
+  : a.tech === '3G' ? (b.tech === '2G' ? 'ADJG' : a.umts?.uarfcnDl === b.umts?.uarfcnDl ? 'ADJS' : 'ADJI') : b.tech === '2G' ? 'ADCE' : 'ADJW');
+
+function anr({ p, byKey, num, bool }: Ctx): Outcome {
+  const maxM = num('maxDistKm') * 1000, limit = Math.round(num('maxPerCell'));
+  const have = new Set(p.relations.filter((r) => r.tgtCellKey).map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
+  const added = new Map<string, number>();
+  const room = (c: Cell) => (added.get(c.cellKey) ?? 0) < limit;
+  const changes: Change[] = [];
+  const add = (a: Cell, b: Cell, reason: string, confidence: 'A' | 'B', impactScore: number) => {
+    have.add(`${a.cellKey}|${b.cellKey}`); added.set(a.cellKey, (added.get(a.cellKey) ?? 0) + 1);
+    const d = distM(a, b), cls = relClass(a, b);
+    changes.push({ ...relTarget(a, b), action: 'CREATE', moClass: cls, parameter: 'neighbour', previousValue: 'missing', proposedValue: `Add ${cls}${Number.isFinite(d) ? ` (${Math.round(d)} m)` : ''}`, rollbackValue: 'delete the relation', planBlock: NO_ADDRESS, reason, confidence, impactScore });
+  };
+  let oneWay = 0, oneWayLeft = 0, missing = 0, missingLeft = 0;
+  for (const r of p.relations) {
+    const src = byKey.get(r.srcCellKey), tgt = r.tgtCellKey ? byKey.get(r.tgtCellKey) : undefined;
+    if (!src || !tgt || r.type === 'ENDC' || r.type === 'LNRELGNBCELL' || r.blocked || have.has(`${tgt.cellKey}|${src.cellKey}`)) continue;
+    oneWay++;
+    if (!bool('addReciprocal') || !room(tgt)) { oneWayLeft++; continue; }
+    add(tgt, src, `${src.cellName} has this neighbour, but the way back is missing.`, 'A', 84);
+  }
+  // Nearest pairs first, so that a limit per cell drops the least useful ones. Both directions are added together.
+  const pairs: { a: Cell; b: Cell; d: number }[] = [];
+  const rel = new Map<string, Set<string>>();
+  for (const g of groupBy(p.cells.filter(located), (c) => `${c.tech}:${c.band}`).values()) {
+    const nb = neighbourhood(g, rel);
+    for (const a of g) for (const b of nb.within(a, maxM)) if (a.cellKey < b.cellKey && a.siteKey !== b.siteKey && !(have.has(`${a.cellKey}|${b.cellKey}`) || have.has(`${b.cellKey}|${a.cellKey}`)) && facing(a, b)) pairs.push({ a, b, d: distM(a, b) });
+  }
+  pairs.sort((x, y) => x.d - y.d || x.a.cellKey.localeCompare(y.a.cellKey));
+  for (const { a, b, d } of pairs) {
+    missing++;
+    if (!room(a) || !room(b)) { missingLeft++; continue; }
+    const why = `The cells face each other at ${Math.round(d)} m on the same band and have no relation.`;
+    add(a, b, why, 'B', 76); add(b, a, why, 'B', 76);
+  }
+  return {
+    changes,
+    metrics: [cmp('Missing Reciprocal', oneWay, oneWayLeft), cmp('Missing Facing Pairs', missing, missingLeft), { label: 'Existing Relations', before: p.relations.length, after: p.relations.length + changes.length }, { label: 'Adds Proposed', before: 0, after: changes.length }],
+    notes: [`Found ${plural(oneWay, 'one-way relation')} and ${plural(missing, 'facing pair')} without a relation within ${num('maxDistKm')} km.`, p.relations.length ? '' : 'No relations are loaded, so existing neighbours cannot be excluded. Load the dump first.', oneWayLeft && !bool('addReciprocal') ? 'Return relations are switched off.' : '', missingLeft || (oneWayLeft && bool('addReciprocal')) ? `The limit of ${limit} additions per cell left the farthest ones out.` : ''].filter(Boolean),
+  };
+}
+
+function anr5g({ p, num, bool, text }: Ctx): Outcome {
+  const maxM = num('maxDistKm') * 1000;
+  const nr = p.cells.filter((c) => c.tech === '5G');
+  const lteBySite = groupBy(p.cells.filter((c) => c.tech === '4G'), (c) => c.siteKey);
+  const anchored = new Set(p.relations.filter((r) => r.type === 'ENDC' || r.type === 'LNRELGNBCELL').map((r) => r.tgtCellKey));
+  const have = new Set(p.relations.filter((r) => r.tgtCellKey).map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
+  const changes: Change[] = [];
+  let endc = 0, endcLeft = 0, saOnly = 0, nrnr = 0, ipsec = 0;
+  for (const n of nr) {
+    if (n.nr?.deployment === 'SA') { saOnly++; continue; }
+    if (anchored.has(n.cellKey)) continue;
+    endc++;
+    const site = lteBySite.get(n.siteKey) ?? [];
+    const pool = site.some((l) => sameSector(l, n)) ? site.filter((l) => sameSector(l, n)) : site;
+    const a = [...pool].sort((x, y) => (y.lte?.dlBwMHz ?? 0) - (x.lte?.dlBwMHz ?? 0) || x.cellKey.localeCompare(y.cellKey))[0];
+    if (!a) { endcLeft++; continue; }
+    changes.push({ ...relTarget(a, n), tech: 'ENDC', action: 'CREATE', moClass: 'LNRELGNBCELL', parameter: 'EN-DC neighbour', previousValue: 'no LTE anchor', proposedValue: `Add LNRELGNBCELL (PCI ${n.nr?.pci ?? 'unknown'})`, rollbackValue: 'delete the relation', planBlock: NO_ADDRESS, reason: `No LTE cell points to this 5G cell. ${a.cellName} covers ${sameSector(a, n) ? 'the same sector' : 'the same site'}.`, confidence: sameSector(a, n) ? 'A' : 'B', impactScore: 94 });
+  }
+  for (const g of groupBy(nr.filter(located), (c) => String(c.nr?.ssbArfcn ?? c.nr?.arfcnDl ?? c.band)).values()) {
+    const nb = neighbourhood(g, new Map());
+    for (const a of g) for (const b of nb.within(a, maxM)) if (a.siteKey !== b.siteKey && !have.has(`${a.cellKey}|${b.cellKey}`) && facing(a, b)) {
+      nrnr++;
+      changes.push({ ...relTarget(a, b), action: 'CREATE', moClass: 'NRREL', parameter: 'neighbour', previousValue: 'missing', proposedValue: `Add NRREL (${Math.round(distM(a, b))} m)`, rollbackValue: 'delete the relation', planBlock: NO_ADDRESS, reason: 'The 5G cells face each other and this direction has no relation.', confidence: 'B', impactScore: 76 });
+    }
+  }
+  const links = [...ensureSonState(p).transportLinks, ...extractTransportLinks(p.mos)];
+  if (bool('enableIpsec')) {
+    const covered = new Set(links.filter((t) => t.ipsecEnabled).map((t) => t.srcNodeKey));
+    const anyKnown = links.some((t) => t.linkType === 'IPSEC' || t.ipsecEnabled);
+    for (const [node, cs] of groupBy(nr, (c) => c.nodeKey)) {
+      if (covered.has(node)) continue;
+      ipsec++;
+      changes.push({ tech: '5G', targetType: 'transport', targetKey: `IPSEC:${node}`, targetName: `gNB ${node.replace('NODE:', '')} (${cs[0].siteCode})`, siteKey: cs[0].siteKey, action: 'CONFIGURE_IPSEC', moClass: 'IPSEC', parameter: 'tunnel data', previousValue: anyKnown ? 'no IPsec found' : 'unknown', proposedValue: `profile=${text('ikeProfile')}; localIp=<OPERATOR_IP>; peerIp=<SECURITY_GATEWAY_IP>; certRef=<OPERATOR_CERT_ALIAS>`, rollbackValue: 'remove the tunnel', planBlock: NO_ADDRESS, reason: anyKnown ? 'Other nodes have IPsec in the loaded data, this one does not.' : 'The loaded data has no IPsec information. Check whether a tunnel is needed.', confidence: anyKnown ? 'B' : 'C', impactScore: anyKnown ? 80 : 40 });
+    }
+  }
+  return {
+    changes,
+    metrics: [cmp('Missing LTE-NR', endc, endcLeft), cmp('Missing NR-NR', nrnr, 0), { label: 'IPSec Checks', before: 0, after: ipsec }, { label: 'Total Actions', before: 0, after: changes.length }],
+    notes: [`Checked ${plural(nr.length, '5G cell')}.`, saOnly ? `${plural(saOnly, 'standalone cell')} need no LTE anchor.` : '', endcLeft ? `${plural(endcLeft, '5G cell')} have no LTE cell on the same site.` : '', p.relations.length ? '' : 'No relations are loaded, so existing neighbours cannot be excluded.'].filter(Boolean),
+  };
+}
+
+function irat({ p, dump, num, bool }: Ctx): Outcome {
+  const maxM = num('maxDistKm') * 1000;
+  const lte = p.cells.filter((c) => c.tech === '4G');
+  const have = new Set(p.relations.filter((r) => r.tgtCellKey).map((r) => `${r.srcCellKey}|${r.tgtCellKey}`));
+  const changes: Change[] = [];
+  let unresolved = 0;
+  const run = (tech: '3G' | '2G', cls: string) => {
+    const cells = p.cells.filter((c) => c.tech === tech);
+    const nb = neighbourhood(cells, new Map());
+    let n = 0, none = 0;
+    for (const l of lte) {
+      const site = nb.near(l, 0);
+      const t = [...site].filter((c) => c.siteKey === l.siteKey && sameSector(l, c)).sort((a, b) => a.cellKey.localeCompare(b.cellKey))[0]
+        ?? nb.within(l, maxM).filter((c) => c.siteKey !== l.siteKey && facing(l, c)).sort((a, b) => distM(l, a) - distM(l, b) || a.cellKey.localeCompare(b.cellKey))[0];
+      if (!t) { none++; continue; }
+      if (have.has(`${l.cellKey}|${t.cellKey}`)) continue;
+      const existing = dump.children(l.provenance.dump?.path, cls).length;
+      if (existing) unresolved++;
+      n++;
+      const d = distM(l, t);
+      changes.push({
+        ...relTarget(l, t), action: 'CREATE', moClass: cls, parameter: 'neighbour', previousValue: existing ? `${plural(existing, cls)} in the dump, target not identified` : dump.loaded ? 'missing' : 'unknown (no dump loaded)',
+        proposedValue: tech === '3G' ? `Add UARFCN ${t.umts?.uarfcnDl ?? 'unknown'}, PSC ${t.umts?.psc ?? 'unknown'}` : `Add BCCH ${t.gsm?.bcch ?? 'unknown'}, BSIC ${t.gsm?.bsicNcc ?? '?'}${t.gsm?.bsicBcc ?? '?'}, LAC ${t.gsm?.lac ?? 'unknown'}`,
+        rollbackValue: 'delete the relation', planBlock: NO_ADDRESS, reason: t.siteKey === l.siteKey ? `Same sector on ${tech}, for fallback when LTE coverage ends.` : `Nearest facing ${tech} cell at ${Math.round(d)} m, for fallback when LTE coverage ends.`, confidence: existing || !dump.loaded ? 'C' : t.siteKey === l.siteKey ? 'A' : 'B', impactScore: existing ? 40 : tech === '3G' ? 80 : 76,
+      });
+    }
+    return { n, none, total: cells.length };
+  };
+  const w = bool('includeWcdma') ? run('3G', 'LNRELW') : null, g = bool('includeGsm') ? run('2G', 'LNRELG') : null;
+  return {
+    changes,
+    metrics: [{ label: 'LTE-WCDMA Adds', before: 0, after: w?.n ?? 0 }, { label: 'LTE-GSM Adds', before: 0, after: g?.n ?? 0 }, same('3G Cells Available', p.cells.filter((c) => c.tech === '3G').length), same('2G Cells Available', p.cells.filter((c) => c.tech === '2G').length)],
+    notes: [`Checked ${plural(lte.length, 'LTE cell')}. One target per LTE cell and technology is proposed.`, w?.none ? `${plural(w.none, 'LTE cell')} have no 3G cell in the sector or within ${num('maxDistKm')} km.` : '', g?.none ? `${plural(g.none, 'LTE cell')} have no 2G cell in the sector or within ${num('maxDistKm')} km.` : '', unresolved ? `${plural(unresolved, 'proposal')} may already exist, because the dump has relations with targets the tool cannot identify.` : ''].filter(Boolean),
+  };
+}
+
+function cleanup({ p, byKey, dump, num }: Ctx): Outcome {
+  const days = num('noHoDays'), farM = num('farDistKm') * 1000, minSr = num('minHoSrPct'), minAtt = num('minAttempts');
+  const stat = new Map(ensureSonState(p).neighborHoStats.map((s) => [`${s.srcCellKey}|${s.tgtCellKey}`, s]));
+  const changes: Change[] = [];
+  let black = 0, stale = 0, far = 0, unknown = 0, shortPeriod = 0, kept = 0;
+  const rels = p.relations.filter((r) => r.type === 'LNREL');
+  for (const r of rels) {
+    const src = byKey.get(r.srcCellKey), tgt = r.tgtCellKey ? byKey.get(r.tgtCellKey) : undefined;
+    if (!src || !tgt || r.blocked) continue;
+    const st = stat.get(`${r.srcCellKey}|${r.tgtCellKey}`);
+    const att = st?.hoAttempts ?? r.hoAttempts, ok = st ? st.hoSuccesses : r.hoSuccesses;
+    const sr = att && ok !== undefined ? (100 * ok) / att : null;
+    const d = distM(src, tgt), period = r.noHoDays ?? st?.periodDays ?? null;
+    if (att === undefined) unknown++;
+    const mo = dump.relation(r);
+    const noMo = 'This relation did not come from a dump, so its object address is unknown.';
+    const del = mo ? { plan: { dn: mo.dn, moClass: mo.fullClass || mo.class, version: mo.version, operation: 'delete' as const, deletedParams: mo.params } } : { planBlock: noMo };
+    const base = { ...relTarget(src, tgt), moClass: 'LNREL' };
+    if (sr !== null && att! >= minAtt && sr < minSr) {
+      black++;
+      const raw = mo?.params.handoverAllowed;
+      const next = raw === 'allowed' ? 'forbidden' : raw === '0' ? '1' : raw === 'true' ? 'false' : undefined;
+      changes.push({ ...base, action: 'BLACKLIST', parameter: 'handoverAllowed', previousValue: 'allowed', proposedValue: 'forbidden', rollbackValue: 'allowed', reason: `Only ${sr.toFixed(1)}% of ${att} handover attempts succeed (limit ${minSr}%). Check the target for a fault before blocking it.`, confidence: 'A', impactScore: 91,
+        ...(mo && next ? { plan: { dn: mo.dn, moClass: mo.fullClass || mo.class, version: mo.version, operation: 'update' as const, param: { name: 'handoverAllowed', raw: next, rollbackRaw: raw! } } } : { planBlock: mo ? 'The dump has no readable handoverAllowed value for this relation.' : noMo }) });
+    } else if (att === 0 && period !== null && period >= days) {
+      stale++;
+      changes.push({ ...base, action: 'DELETE', parameter: 'relation', previousValue: 'configured, no handover', proposedValue: 'delete', rollbackValue: 'create the relation again', reason: `No handover attempt in ${period} days (limit ${days}).`, confidence: 'A', impactScore: 68, ...del });
+    } else if (Number.isFinite(d) && d > farM && (att === undefined || att < 5)) {
+      far++;
+      if (att === undefined) changes.push({ ...base, action: 'CHECKLIST', parameter: 'relation', previousValue: 'configured', proposedValue: 'check handover statistics', rollbackValue: 'none', planBlock: ADVICE, reason: `${(d / 1000).toFixed(2)} km apart (limit ${num('farDistKm')} km). Handover statistics are missing, so it cannot be deleted safely.`, confidence: 'C', impactScore: 45 });
+      else changes.push({ ...base, action: 'DELETE', parameter: 'relation', previousValue: 'configured', proposedValue: 'delete', rollbackValue: 'create the relation again', reason: `${(d / 1000).toFixed(2)} km apart (limit ${num('farDistKm')} km) with only ${plural(att, 'handover attempt')}.`, confidence: 'B', impactScore: 74, ...del });
+    } else { kept++; if (att === 0) shortPeriod++; }
+  }
+  return {
+    changes,
+    metrics: [{ label: 'Blacklist Targets', before: 0, after: black }, { label: 'Stale Zero-HO', before: 0, after: stale }, { label: 'Far Relations', before: 0, after: far }, same('Relations Kept', kept)],
+    notes: [`Checked ${plural(rels.length, 'LTE relation')}.`, unknown ? `${plural(unknown, 'relation')} without handover statistics: only the distance was checked.` : '', shortPeriod ? `${plural(shortPeriod, 'relation')} without handovers kept, because the observed period is unknown or shorter than ${days} days.` : ''].filter(Boolean),
+  };
+}
+
+function mro({ p, byKey, dump, num, bool }: Ctx): Outcome {
+  const step = num('maxStepDb'), limit = num('earlyLateThresh');
+  const cio = new Map(p.relations.filter((r) => r.type === 'LNREL' && r.tgtCellKey).map((r) => [`${r.srcCellKey}|${r.tgtCellKey}`, r.cioDb ?? null]));
+  const n = { late: 0, early: 0, pp: 0, inter: 0, skippedInter: 0, noCauses: 0 };
+  const changes: Change[] = [];
+  const perCell = new Map<string, { cell: Cell; kind: 'pp' | 'inter'; carrier: number | null; events: number; names: string[] }>();
+  const note = (cell: Cell, kind: 'pp' | 'inter', carrier: number | null, events: number, name: string) => {
+    const k = `${kind}|${cell.cellKey}|${carrier}`, x = perCell.get(k);
+    if (x) { x.events += events; x.names.push(name); } else perCell.set(k, { cell, kind, carrier, events, names: [name] });
+  };
+  for (const s of ensureSonState(p).neighborHoStats) {
+    const a = byKey.get(s.srcCellKey), b = byKey.get(s.tgtCellKey);
+    if (!a || !b || a.tech !== '4G' || b.tech !== '4G') continue;
+    if (s.tooLate === undefined && s.tooEarly === undefined && s.pingPong === undefined) { n.noCauses++; continue; }
+    const inter = s.interFreq ?? (a.lte?.earfcnDl !== b.lte?.earfcnDl);
+    const late = s.tooLate ?? 0, early = s.tooEarly ?? 0, pp = s.pingPong ?? 0;
+    if (Math.max(late, early, pp) < limit) continue;
+    if (inter && !bool('includeInterFreq')) { n.skippedInter++; continue; }
+    if (pp > late && pp > early) { n.pp++; note(a, 'pp', null, pp, b.cellName); continue; }
+    const isLate = late >= early;
+    if (isLate) n.late++; else n.early++;
+    if (inter && isLate) { n.inter++; note(a, 'inter', b.lte?.earfcnDl ?? null, late, b.cellName); continue; }
+    const prev = cio.get(`${a.cellKey}|${b.cellKey}`) ?? null, delta = isLate ? step : -step;
+    const next = prev === null ? null : Math.max(-24, Math.min(24, prev + delta));
+    changes.push({
+      ...relTarget(a, b), action: 'UPDATE', moClass: 'LNREL', parameter: 'cellIndOffNeigh', previousValue: prev === null ? 'not in the data' : `${prev} dB`, proposedValue: next === null ? `${delta > 0 ? '+' : ''}${delta} dB from the current value` : `${next} dB`, rollbackValue: prev === null ? 'the current value' : `${prev} dB`,
+      planBlock: 'The raw coding of cellIndOffNeigh is not verified for your release, so set it by hand.', reason: isLate ? `${late} handovers were too late. A higher offset starts them earlier.` : `${early} handovers were too early. A lower offset delays them.`, confidence: prev === null ? 'B' : 'A', impactScore: isLate ? 88 : 85,
+    });
+  }
+  for (const x of perCell.values()) {
+    const c = x.cell, names = `${x.names.slice(0, 3).join(', ')}${x.names.length > 3 ? ` and ${x.names.length - 3} more` : ''}`;
+    if (x.kind === 'pp') {
+      const prev = c.lte?.hysA3Db ?? null, next = prev === null ? null : Math.min(15, prev + 1);
+      changes.push({ ...cellTarget(c), action: 'UPDATE', ...(prev !== null && next !== null ? dump.field(c, 'lte.hysA3Db', prev, next) : { moClass: 'LNCEL', parameter: 'hysA3Offset', planBlock: 'The current value is not in the data.' }), previousValue: prev === null ? 'not in the data' : `${prev} dB`, proposedValue: next === null ? '+1 dB from the current value' : `${next} dB`, rollbackValue: prev === null ? 'the current value' : `${prev} dB`, reason: `${x.events} ping-pong handovers with ${names}. The hysteresis applies to all neighbours of the cell.`, confidence: 'B', impactScore: 79 });
+    } else {
+      // The threshold sits in the LNHOIF object of the target carrier. Raw 0..97 means -140 dBm plus the value.
+      const objs = dump.children(c.provenance.dump?.path, 'LNHOIF');
+      const mo = objs.find((m) => Number(m.params.eutraCarrierInfo) === x.carrier && m.params.threshold3InterFreq !== undefined);
+      const raw = mo ? Number(mo.params.threshold3InterFreq) : NaN;
+      const ok = Number.isInteger(raw) && raw >= 0 && raw <= 97, nextRaw = Math.min(97, raw + step);
+      changes.push({ ...cellTarget(c), action: 'UPDATE', moClass: 'LNHOIF', parameter: `threshold3InterFreq (EARFCN ${x.carrier ?? 'unknown'})`, previousValue: ok ? `${raw - 140} dBm` : 'not in the data', proposedValue: ok ? `${nextRaw - 140} dBm` : `+${step} dB from the current value`, rollbackValue: ok ? `${raw - 140} dBm` : 'the current value', reason: `${x.events} late handovers to another carrier (${names}). A higher serving threshold starts them earlier.`, confidence: ok ? 'A' : 'B', impactScore: 86,
+        ...(ok ? { plan: { dn: mo!.dn, moClass: mo!.fullClass || mo!.class, version: mo!.version, operation: 'update' as const, param: { name: 'threshold3InterFreq', raw: String(nextRaw), rollbackRaw: String(raw) } } } : { planBlock: 'The dump has no LNHOIF object with this threshold for the target carrier.' }) });
+    }
+  }
+  return {
+    changes,
+    metrics: [{ label: 'Too-Late Pairs', before: 0, after: n.late }, { label: 'Too-Early Pairs', before: 0, after: n.early }, { label: 'Ping-Pong Pairs', before: 0, after: n.pp }, { label: 'Inter-Freq Late Pairs', before: 0, after: n.inter }],
+    notes: [`Checked ${plural(ensureSonState(p).neighborHoStats.length, 'handover pair')} with a step of ${step} dB.`, n.noCauses ? `${plural(n.noCauses, 'pair')} without too-late, too-early or ping-pong counts not evaluated.` : '', n.skippedInter ? `${plural(n.skippedInter, 'inter-frequency pair')} skipped by your setting.` : '', 'Change one step at a time and check the KPIs again.'].filter(Boolean),
+    chartData: { kind: 'bars', title: 'LTE handover problems', labels: ['Too late', 'Too early', 'Ping-pong', 'Late, other carrier'], seriesA: [n.late, n.early, n.pp, n.inter], seriesALabel: 'Pairs' },
+  };
+}
+
+/** Mean of the three busiest samples. A daily average would hide the busy hour. */
+const busy = (v: number[]): number | null => { if (!v.length) return null; const t = [...v].sort((a, b) => b - a).slice(0, 3); return t.reduce((a, b) => a + b, 0) / t.length; };
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function mlb({ p, num }: Ctx): Outcome {
+  const high = num('highLoadPct'), low = num('lowLoadPct'), rtwpMax = num('maxRtwpDbm');
+  const prof = groupBy(ensureSonState(p).hourlyProfiles, (h) => h.cellKey);
+  const load = (c: Cell): number | null => { const h = prof.get(c.cellKey) ?? []; const v = [busy(h.map((x) => x.dlPowerPct).filter(isNum)), busy(h.map((x) => x.codeUtilPct).filter(isNum)), busy(h.map((x) => x.prbDlPct).filter(isNum))]; const u = (c.tech === '3G' ? v.slice(0, 2) : v.slice(2)).filter(isNum); return u.length ? Math.max(...u) : null; };
+  const bySite = groupBy(p.cells.filter((c) => c.tech === '3G' || c.tech === '4G'), (c) => c.siteKey);
+  const changes: Change[] = [];
+  let checked = 0, withTarget = 0, noData = 0;
+  for (const c of p.cells) {
+    if (c.tech !== '3G') continue;
+    const h = prof.get(c.cellKey) ?? [];
+    const pw = busy(h.map((x) => x.dlPowerPct).filter(isNum)), code = busy(h.map((x) => x.codeUtilPct).filter(isNum)), rtwp = busy(h.map((x) => x.rtwpDbm).filter(isNum));
+    if (pw === null && code === null && rtwp === null) { noData++; continue; }
+    checked++;
+    const causes = [pw !== null && pw >= high ? `DL power ${pw.toFixed(0)}%` : '', code !== null && code >= high ? `codes ${code.toFixed(0)}%` : '', rtwp !== null && rtwp > rtwpMax ? `uplink noise ${rtwp.toFixed(1)} dBm` : ''].filter(Boolean);
+    if (!causes.length) continue;
+    const partners = (bySite.get(c.siteKey) ?? []).filter((x) => x !== c && sameSector(x, c) && (x.tech === '4G' || x.umts?.uarfcnDl !== c.umts?.uarfcnDl)).map((x) => ({ x, l: load(x) }));
+    const good = partners.filter((q) => q.l !== null && q.l < low).sort((a, b) => a.l! - b.l!)[0];
+    if (good) withTarget++;
+    const unknown = partners.filter((q) => q.l === null).length;
+    changes.push({
+      ...cellTarget(c), action: 'CHECKLIST', moClass: 'WCEL', parameter: 'load balancing', previousValue: `busy hours: ${causes.join(', ')}`,
+      proposedValue: good ? `Move load to ${good.x.cellName} (${good.x.tech} ${good.x.band}, ${good.l!.toFixed(0)}% busy)` : unknown ? `Import the load of ${plural(unknown, 'co-sector cell')} first` : partners.length ? 'No co-sector cell has free capacity. Plan more capacity' : 'No co-sector cell found. Plan more capacity',
+      rollbackValue: 'restore the current offsets', planBlock: ADVICE, reason: `Above the limit in the three busiest hours (load ${high}%, noise ${rtwpMax} dBm).${good ? ` The target is below ${low}%.` : ''}${rtwp !== null && rtwp > rtwpMax && (pw ?? 0) < high && (code ?? 0) < high ? ' Only the noise is high, so check for interference first.' : ''}`, confidence: good ? 'A' : 'B', impactScore: good ? 84 : 70,
+    });
+  }
+  return {
+    changes, metrics: [{ label: 'Congested 3G Cells', before: 0, after: changes.length }, { label: 'With Free Neighbour', before: 0, after: withTarget }, same('Cells Profiled', checked), same('Limits (high / target)', `${high}% / ${low}%`)],
+    notes: [`Checked ${plural(checked, '3G cell')} in their three busiest hours.`, noData ? `${plural(noData, '3G cell')} without load data not evaluated.` : ''].filter(Boolean),
+  };
+}
+
+function cad({ p, byKey, num }: Ctx): Outcome {
+  const minHo = num('minHoAttempts'), minGain = num('minConfidencePct');
+  const bySrc = groupBy(ensureSonState(p).neighborHoStats, (s) => s.srcCellKey);
+  const groups = groupBy(p.cells.filter((c) => c.tech !== '5G' && !c.isOmni && !c.isIndoor && c.azimuthDeg !== null && located(c)), (c) => `${c.siteKey}|${c.tech}|${c.band}|${c.lte?.earfcnDl ?? c.umts?.uarfcnDl ?? ''}`);
+  const changes: Change[] = [];
+  const chart: { l: string; a: number; b: number }[] = [];
+  let checked = 0, few = 0, other = 0;
+  for (const g of groups.values()) {
+    if (g.length !== 3) { other++; continue; }
+    const use = g.map((c) => (bySrc.get(c.cellKey) ?? []).map((s) => ({ s, t: byKey.get(s.tgtCellKey) })).filter((x): x is { s: NeighborHoStat; t: Cell } => Boolean(x.t && located(x.t) && x.t.siteKey !== c.siteKey)));
+    const total = use.flat().reduce((a, x) => a + x.s.hoAttempts, 0);
+    if (total < minHo) { few++; continue; }
+    checked++;
+    const az = g.map((c) => c.azimuthDeg!);
+    const score = (order: number[]) => { let w = 0, s = 0; g.forEach((c, i) => { for (const { s: st, t } of use[i]) { s += Math.cos((angleDiffDeg(az[order[i]], bearingDegrees(c.lat!, c.lon!, t.lat!, t.lon!)) * Math.PI) / 180) * st.hoAttempts; w += st.hoAttempts; } }); return w ? s / w : 0; };
+    const base = score([0, 1, 2]);
+    const best = [[0, 2, 1], [1, 0, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]].map((o) => ({ o, s: score(o) })).sort((a, b) => b.s - a.s)[0];
+    const gain = Math.round(((best.s - base) / 2) * 100);
+    if (gain < minGain) continue;
+    const show = (order: number[]) => g.map((c, i) => `${c.cellName}: ${az[order[i]]}°`).join(', ');
+    chart.push({ l: `${g[0].siteCode} ${g[0].band}`, a: Math.round((base + 1) * 50), b: Math.round((best.s + 1) * 50) });
+    changes.push({ tech: g[0].tech, targetType: 'site', targetKey: `${g[0].siteKey}|${g[0].tech}|${g[0].band}`, targetName: `${g[0].siteCode} ${g[0].tech} ${g[0].band}`, siteKey: g[0].siteKey, action: 'CHECKLIST', moClass: 'ANTENNA', parameter: 'sector wiring', previousValue: show([0, 1, 2]), proposedValue: `Check on site: ${show(best.o)}`, rollbackValue: 'none', planBlock: ADVICE, reason: `Handover directions fit ${gain}% better if ${g.filter((_, i) => best.o[i] !== i).map((c) => c.cellName).join(' and ')} are swapped (${total} attempts). A wrong azimuth in the database gives the same picture.`, confidence: gain >= 30 ? 'A' : 'B', impactScore: Math.min(99, 60 + gain) });
+  }
+  return {
+    changes, metrics: [same('Groups Checked', checked), { label: 'Suspected Swaps', before: 0, after: changes.length, good: !changes.length }, same('Too Few Handovers', few), same('Not 3 Sectors', other)],
+    notes: [`Compared handover directions with the azimuths of ${plural(checked, 'group')} of three sectors.`, few ? `${plural(few, 'group')} have fewer than ${minHo} handover attempts and were not evaluated.` : ''].filter(Boolean),
+    chartData: chart.length ? { kind: 'bars', title: 'Fit of handover directions', labels: chart.slice(0, 8).map((c) => c.l), seriesA: chart.slice(0, 8).map((c) => c.a), seriesB: chart.slice(0, 8).map((c) => c.b), seriesALabel: 'Database', seriesBLabel: 'After swap', unit: '%' } : undefined,
+  };
+}
+
+function ncdo({ p, byKey, bool }: Ctx): Outcome {
+  const base = ensureSonState(p).baselineSnapshot!;
+  const old = new Map(base.cells.map((b) => [b.cellKey, b]));
+  const out = new Set(p.relations.map((r) => r.srcCellKey));
+  const changes: Change[] = [];
+  let fresh = 0, drift = 0, gone = 0;
+  const differs = (a: unknown, b: unknown) => a !== null && a !== undefined && b !== null && b !== undefined && String(a) !== String(b);
+  for (const c of p.cells) {
+    const b = old.get(c.cellKey);
+    if (!b) {
+      fresh++;
+      const tasks = [bool('requireCoords') && !located(c) ? 'add coordinates' : '', bool('requireNeighbors') && !out.has(c.cellKey) ? 'add neighbours (run ANR)' : '', codeOfCell(c) === null ? 'plan PCI, PSC or BCCH' : 'check PCI, PSC or BCCH', c.tech === '4G' || c.tech === '5G' ? 'check PRACH' : '', 'watch KPIs for 72 hours'].filter(Boolean);
+      changes.push({ ...cellTarget(c), action: 'CHECKLIST', moClass: c.tech === '4G' ? 'LNCEL' : c.tech === '5G' ? 'NRCELL' : c.tech === '3G' ? 'WCEL' : 'BTS', parameter: 'new cell', previousValue: 'not in the baseline', proposedValue: tasks.join(', '), rollbackValue: 'none', planBlock: ADVICE, reason: `New since "${base.label}".`, confidence: 'A', impactScore: 86 });
+      continue;
+    }
+    const diffs = [[c.tech === '2G' ? 'BCCH' : c.tech === '3G' ? 'PSC' : 'PCI', b.pciOrPscOrBcch, codeOfCell(c)], ['RSI', b.rsi, rsiOfCell(c)], [c.tech === '4G' || c.tech === '5G' ? 'TAC' : 'LAC', b.tacOrLac, areaOfCell(c)]].filter(([, x, y]) => differs(x, y));
+    if (!diffs.length) continue;
+    drift++;
+    changes.push({ ...cellTarget(c), action: 'CHECKLIST', moClass: 'AUDIT', parameter: 'changed identity', previousValue: diffs.map(([n, x]) => `${n}=${x}`).join(', '), proposedValue: `${diffs.map(([n, , y]) => `${n}=${y}`).join(', ')}: check neighbours that store the old value`, rollbackValue: 'none', planBlock: ADVICE, reason: `Changed since "${base.label}".`, confidence: 'A', impactScore: 72 });
+  }
+  for (const b of base.cells) if (!byKey.has(b.cellKey)) {
+    gone++;
+    changes.push({ tech: b.tech, targetType: 'cell', targetKey: b.cellKey, targetName: b.cellName, action: 'CHECKLIST', moClass: 'AUDIT', parameter: 'removed cell', previousValue: 'in the baseline', proposedValue: 'confirm the removal and delete relations to it', rollbackValue: 'none', planBlock: ADVICE, reason: `Missing since "${base.label}".`, confidence: 'A', impactScore: 75 });
+  }
+  return { changes, metrics: [{ label: 'New Cells', before: 0, after: fresh }, { label: 'Changed Cells', before: 0, after: drift }, { label: 'Removed Cells', before: 0, after: gone }, { label: 'Cells', before: base.cells.length, after: p.cells.length }], notes: [`Compared ${plural(p.cells.length, 'cell')} with "${base.label}" (PCI, PSC or BCCH, root sequence and area code).`] };
+}
+
+const freqOf = (c: Cell) => c.lte?.dlFreqMHz ?? c.nr?.dlFreqMHz ?? bandApproxFreqMHz(c.band, c.tech);
+const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
+
+function energy({ p, num }: Ctx): Outcome {
+  const sleep = num('sleepPrbPct'), wake = num('wakePrbPct'), minHours = num('minSleepHours');
+  const son = ensureSonState(p);
+  const alarmed = new Set(son.alarms.filter((a) => a.active).map((a) => a.cellKey));
+  // Highest load seen in each hour of the day, null where the file has no value
+  const hours = new Map<string, (number | null)[]>();
+  const days = new Set<string>();
+  const sum = Array<number>(24).fill(0), cnt = Array<number>(24).fill(0);
+  for (const h of son.hourlyProfiles) {
+    if (!isNum(h.prbDlPct)) continue;
+    const t = Number(h.ts.slice(11, 13));
+    let a = hours.get(h.cellKey); if (!a) hours.set(h.cellKey, (a = Array<number | null>(24).fill(null)));
+    a[t] = Math.max(a[t] ?? 0, h.prbDlPct); days.add(h.ts.slice(0, 10)); sum[t] += h.prbDlPct; cnt[t]++;
+  }
+  const changes: Change[] = [];
+  const skip = { alarm: 0, anchor: 0, data: 0, load: 0, bw: 0 };
+  let saved = 0, candidates = 0;
+  const bySite = groupBy(p.cells.filter((c) => c.tech === '4G' || c.tech === '5G'), (c) => c.siteKey);
+  for (const site of bySite.values()) {
+    const extra = new Map<string, number[]>(); // load already moved to each anchor
+    const asleep = new Set<string>();
+    for (const c of [...site].sort((a, b) => freqOf(b) - freqOf(a) || a.cellKey.localeCompare(b.cellKey))) {
+      const mine = hours.get(c.cellKey);
+      if (!mine || c.adminState === 'Locked' || c.adminState === 'ShuttingDown') continue;
+      // The lowest LTE frequency of the sector stays on and carries the coverage
+      const anchor = site.filter((x) => x.tech === '4G' && x !== c && sameSector(x, c) && freqOf(x) < freqOf(c) && x.adminState !== 'Locked' && !asleep.has(x.cellKey)).sort((a, b) => freqOf(a) - freqOf(b))[0];
+      if (!anchor) { if (site.some((x) => x !== c && sameSector(x, c) && freqOf(x) > freqOf(c))) continue; skip.anchor++; continue; }
+      candidates++;
+      if (c.nr?.deployment === 'SA') { skip.anchor++; continue; }
+      if (alarmed.has(c.cellKey) || alarmed.has(anchor.cellKey)) { skip.alarm++; continue; }
+      const theirs = hours.get(anchor.cellKey);
+      if (!theirs) { skip.data++; continue; }
+      const bwC = c.lte?.dlBwMHz ?? c.nr?.bwMHz, bwA = anchor.lte?.dlBwMHz;
+      if (!bwC || !bwA) { skip.bw++; continue; }
+      const add = extra.get(anchor.cellKey) ?? Array<number>(24).fill(0);
+      const total = (h: number) => theirs[h]! + add[h] + (mine[h]! * bwC) / bwA;
+      const ok = Array.from({ length: 24 }, (_, h) => mine[h] !== null && theirs[h] !== null && mine[h]! <= sleep && total(h) <= wake);
+      let start = 0, len = ok.every(Boolean) ? 24 : 0;
+      if (!len) for (let i = 0, run = 0; i < 48; i++) { run = ok[i % 24] ? run + 1 : 0; if (run > len) { len = run; start = (i - run + 1) % 24; } }
+      if (len < minHours) { skip.load++; continue; }
+      let peak = 0;
+      for (let k = 0; k < len; k++) { const h = (start + k) % 24; peak = Math.max(peak, total(h)); }
+      for (let k = 0; k < len; k++) { const h = (start + k) % 24; add[h] += (mine[h]! * bwC) / bwA; }
+      extra.set(anchor.cellKey, add); asleep.add(c.cellKey); saved += len;
+      changes.push({
+        ...cellTarget(c), action: 'SCHEDULE', moClass: c.tech === '5G' ? 'NRCELL' : 'LNCEL', parameter: 'sleep window', previousValue: 'always on', proposedValue: len === 24 ? 'SLEEP 00:00-24:00 (24h/day)' : `SLEEP ${hh(start)}-${hh((start + len) % 24)} (${len}h/day)`, rollbackValue: 'remove the schedule', planBlock: 'Energy saving features have their own configuration in the network manager.',
+        reason: `Load never above ${sleep}% in these hours. ${anchor.cellName} (${anchor.band}) reaches at most ${peak.toFixed(0)}% with the moved traffic (limit ${wake}%).`, confidence: days.size >= 7 ? 'A' : days.size >= 2 ? 'B' : 'C', impactScore: Math.min(95, 55 + len * 4),
+      });
+    }
+  }
+  return {
+    changes,
+    metrics: [{ label: 'Cells That Can Sleep', before: 0, after: changes.length }, { label: 'Cell-Hours Saved / Day', before: 0, after: saved, good: saved > 0 }, same('Cells Checked', candidates), same('Days of Data', days.size)],
+    notes: ['Hours are those of the profile file.', days.size < 7 ? `Only ${plural(days.size, 'day')} of data. Use at least 7 days, including a weekend, before you set a schedule.` : '', skip.load ? `${plural(skip.load, 'cell')} too busy, or their anchor would exceed ${wake}%.` : '', skip.data || skip.bw ? `${plural(skip.data + skip.bw, 'cell')} not evaluated: anchor load or bandwidth is missing.` : '', skip.anchor ? `${plural(skip.anchor, 'cell')} have no lower LTE layer in the sector, or work standalone.` : '', skip.alarm ? `${plural(skip.alarm, 'cell')} skipped because of active alarms.` : '', 'Moved load is scaled by bandwidth and assumes the same spectral efficiency on both layers.'].filter(Boolean),
+    chartData: { kind: 'hourly', title: 'Average load per hour and sleep limit', labels: Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, '0')}h`), seriesA: sum.map((s, h) => (cnt[h] ? Number((s / cnt[h]).toFixed(1)) : 0)), seriesB: Array(24).fill(sleep), seriesALabel: 'Load (%)', seriesBLabel: 'Sleep limit (%)', unit: '%' },
+  };
+}
+
+function sleeping({ p, num }: Ctx): Outcome {
+  const need = num('zeroHours'), busyUsers = num('neighborBusyUsers');
+  const son = ensureSonState(p);
+  const prof = groupBy(son.hourlyProfiles, (h) => h.cellKey);
+  const alarms = groupBy(son.alarms.filter((a) => a.active), (a) => a.cellKey);
+  const latest = son.hourlyProfiles.reduce((m, h) => (h.ts > m ? h.ts : m), '');
+  const users = (h: HourlyCellProfile, tech: string) => (tech === '5G' ? h.sgnbUsers ?? h.rrcUsers : h.rrcUsers);
+  const bySite = groupBy(p.cells.filter((c) => c.tech === '4G'), (c) => c.siteKey);
+  const nr = p.cells.filter((c) => c.tech === '5G');
+  const n = { sleeping: 0, check: 0, maint: 0, alarm: 0, noData: 0, old: 0, quiet: 0 };
+  const changes: Change[] = [];
+  for (const c of nr) {
+    const h = [...(prof.get(c.cellKey) ?? [])].sort((a, b) => a.ts.localeCompare(b.ts));
+    if (!h.length) { n.noData++; continue; }
+    if (h.at(-1)!.ts < latest) { n.old++; continue; } // its counters stopped, which is not the same as zero traffic
+    const zero: string[] = [];
+    for (let i = h.length - 1; i >= 0; i--) {
+      const u = users(h[i], '5G'), t = h[i].trafficMb;
+      if (!isNum(u) && !isNum(t)) break; // no value is not zero
+      if ((isNum(u) && u > 0) || (isNum(t) && t > 0.01)) break;
+      if (zero.length && Date.parse(zero.at(-1)!) - Date.parse(h[i].ts) > 3600_000) break; // gap in the data
+      zero.push(h[i].ts);
+    }
+    if (zero.length < need) continue;
+    const al = alarms.get(c.cellKey) ?? [];
+    if (c.adminState === 'Locked' || c.adminState === 'ShuttingDown' || al.some((a) => a.maintenanceFlag)) { n.maint++; continue; }
+    if (al.length) { n.alarm++; continue; }
+    const when = new Set(zero);
+    const lte = (bySite.get(c.siteKey) ?? []).filter((x) => sameSector(x, c));
+    const u = lte.flatMap((x) => (prof.get(x.cellKey) ?? []).filter((y) => when.has(y.ts)).map((y) => users(y, '4G'))).filter(isNum);
+    const avg = u.length ? u.reduce((a, b) => a + b, 0) / u.length : null;
+    if (avg !== null && avg < busyUsers) { n.quiet++; continue; }
+    const sure = avg !== null;
+    if (sure) n.sleeping++; else n.check++;
+    changes.push({
+      ...cellTarget(c), action: sure ? 'RESET' : 'CHECKLIST', moClass: 'NRCELL', parameter: 'cell state', previousValue: `${c.adminState}, no users for ${zero.length} h`, proposedValue: sure ? 'Reset the cell (lock and unlock), then check that 5G connections return' : 'Check the cell. LTE users of this sector are not in the data', rollbackValue: 'send a field team if the reset does not help', planBlock: ADVICE,
+      reason: `${sure ? `LTE cells of the sector carry about ${Math.round(avg!)} users in the same hours.` : 'It is not known whether the sector has users at all.'} ${son.alarms.length ? 'No active alarm.' : 'No alarm list is loaded, so check alarms first.'}`, confidence: sure ? (son.alarms.length ? 'A' : 'B') : 'C', impactScore: sure ? 97 : 60,
+    });
+  }
+  return {
+    changes,
+    metrics: [{ label: 'Sleeping Cells', before: 0, after: n.sleeping, good: n.sleeping === 0 }, { label: 'To Check', before: 0, after: n.check }, same('Excluded (Lock/Maint)', n.maint), same('Excluded (Alarmed)', n.alarm)],
+    notes: [`Checked ${plural(nr.length - n.noData - n.old, '5G cell')} for ${need} or more hours without traffic.`, n.noData ? `${plural(n.noData, '5G cell')} without hourly data not evaluated.` : '', n.old ? `${plural(n.old, '5G cell')} have no recent data. Check their counters.` : '', n.quiet ? `${plural(n.quiet, 'cell')} left out because the whole sector is quiet.` : ''].filter(Boolean),
+    chartData: { kind: 'bars', title: '5G cells without traffic', labels: ['Sleeping', 'To check', 'Locked or maintenance', 'Alarm'], seriesA: [n.sleeping, n.check, n.maint, n.alarm], seriesALabel: 'Cells' },
+  };
+}
+
+/** Policy with defaults, limited to the range shown on the screen. */
+export function resolvePolicy(fnId: SonFunctionId, raw: Policy): { policy: Policy; notes: string[] } {
+  const policy: Policy = {}, notes: string[] = [];
+  for (const f of SON_FUNCTION_BY_ID[fnId].params) {
+    const v = raw[f.key];
+    if (f.type === 'number') {
+      let n = v === undefined || v === '' ? NaN : Number(v);
+      if (!Number.isFinite(n)) { if (v !== undefined) notes.push(`${f.label}: not a number, ${f.defaultValue} was used.`); n = Number(f.defaultValue); }
+      const lim = Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, n));
+      if (lim !== n) notes.push(`${f.label}: ${n} is outside the allowed range, ${lim} was used.`);
+      policy[f.key] = lim;
+    } else policy[f.key] = f.type === 'boolean' ? (v === undefined ? Boolean(f.defaultValue) : v === true || v === 'true') : String(v ?? f.defaultValue).trim();
+  }
+  return { policy, notes };
+}
+
+export function runSonFunction(input: ProjectState, fnId: SonFunctionId, raw: Policy = {}, config: RnisConfig = DEFAULT_CONFIG): SonRunResult {
+  const p = effectiveProject(input, config);
+  const id = uid('sonr');
+  const { policy, notes } = resolvePolicy(fnId, raw);
+  const base = { id, functionId: fnId, runAt: new Date().toISOString(), paramsUsed: policy, dataKey: sonRunKey(input, config) };
+  const ready = evaluateSonReadiness(p, fnId);
+  const missing = [...ready.missing];
+  if (fnId === 'asc' && !policy.siteCode) missing.push('New site code');
+  if (ready.status === 'missing_inputs' || (fnId === 'asc' && missing.length)) {
+    return { ...base, readinessStatus: 'missing_inputs', missingInputs: missing, notes: [`Not evaluated. Missing: ${missing.join(', ')}.`], metrics: [same('Status', 'Not evaluated')], changes: [] };
+  }
+  const ctx: Ctx = { p, config, dump: new DumpIndex(p.mos, config), byKey: new Map(p.cells.map((c) => [c.cellKey, c])), num: (k) => Number(policy[k]), bool: (k) => policy[k] === true, text: (k) => String(policy[k] ?? '') };
+  const run = (): Outcome => {
+    switch (fnId) {
+      case 'asc': return asc(ctx);
+      case 'enb_auto_plan': case 'gnb_auto_plan': case 'pci_reuse': case 'pci_opt_5g': case 'pci_reuse_lte': return codes(fnId, ctx);
+      case 'prach_opt': case 'prach_opt_5g': case 'prach_opt_lte':
+        return planPrach(p.cells.filter((c) => (c.tech === '4G' && fnId !== 'prach_opt_5g') || (c.tech === '5G' && fnId !== 'prach_opt_lte')).filter((c) => rsiOfCell(c) !== null), p.relations, ctx.dump, { reuseDistKm: ctx.num('reuseDistKm'), upsize: ctx.bool('autoUpsizeNcs'), locked: () => false });
+      case 'bcch_gfo': return bcch(ctx);
+      case 'anr': return anr(ctx);
+      case 'anr_5g': return anr5g(ctx);
+      case 'anr_4g_irat': return irat(ctx);
+      case 'anr_4g_cleanup': return cleanup(ctx);
+      case 'mro_lte': return mro(ctx);
+      case 'mlb_wcdma': return mlb(ctx);
+      case 'cad': return cad(ctx);
+      case 'ncdo': return ncdo(ctx);
+      case 'energy_saving': return energy(ctx);
+      case 'sleeping_cell_5g': return sleeping(ctx);
+    }
+  };
+  const out = run();
+  const dataKey = sonDataKey(input, config);
+  const sorted = [...out.changes].sort((a, b) => b.impactScore - a.impactScore);
+  if (sorted.length > MAX_STORED_CHANGES) notes.push(`${sorted.length} proposals were found. The ${MAX_STORED_CHANGES} most important ones are listed, while the figures above count all of them. Work in smaller areas to see the rest.`);
+  return {
+    ...base, readinessStatus: ready.status, missingInputs: ready.missing, metrics: out.metrics, chartData: out.chartData, notes: [...out.notes, ...notes],
+    changes: sorted.slice(0, MAX_STORED_CHANGES).map((c, i) => ({ ...c, id: `${id}_${i}`, runId: id, functionId: fnId, approvalStatus: 'pending', dataKey })),
   };
 }

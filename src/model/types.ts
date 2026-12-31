@@ -293,9 +293,11 @@ export interface TransportLink {
 export interface NeighborHoStat {
   srcCellKey: string;
   tgtCellKey: string;
-  periodDays: number;
+  /** Observation period, or null when the file does not state it. */
+  periodDays: number | null;
   hoAttempts: number;
-  hoSuccesses: number;
+  /** Undefined when the file has no success column. It is never assumed to equal the attempts. */
+  hoSuccesses?: number;
   tooEarly?: number;
   tooLate?: number;
   wrongCell?: number;
@@ -393,6 +395,17 @@ export type SonFunctionId =
 export type SonReadiness = 'ready' | 'partial' | 'missing_inputs';
 export type SonApprovalStatus = 'pending' | 'approved' | 'held' | 'rejected';
 
+/** Address and raw value of one change, taken from the loaded dump. Only changes with this can go into a plan XML. */
+export interface SonPlanTarget {
+  dn: string;
+  moClass: string;
+  version: string;
+  operation: 'update' | 'delete';
+  param?: { name: string; raw: string; rollbackRaw: string };
+  /** All parameters of a deleted object, so that the rollback file can create it again. */
+  deletedParams?: Record<string, string>;
+}
+
 export interface SonChangeItem {
   id: string;
   runId: string;
@@ -412,7 +425,11 @@ export interface SonChangeItem {
   confidence: 'A' | 'B' | 'C';
   impactScore: number; // 0..100
   approvalStatus: SonApprovalStatus;
-  extra?: Record<string, string | number | boolean | null>;
+  plan?: SonPlanTarget;
+  /** Why this change is not part of the plan XML. */
+  planBlock?: string;
+  /** State of the network data this change was calculated from. */
+  dataKey?: string;
 }
 
 export interface SonRunSummaryMetric {
@@ -434,6 +451,7 @@ export interface SonRunResult {
   paramsUsed: Record<string, string | number | boolean>;
   metrics: SonRunSummaryMetric[];
   changes: SonChangeItem[];
+  dataKey?: string;
   chartData?: {
     kind: 'bars' | 'hourly' | 'matrix' | 'sectors';
     title: string;

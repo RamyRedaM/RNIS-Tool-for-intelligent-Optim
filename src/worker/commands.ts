@@ -85,9 +85,9 @@ export const commands = {
     return packProject(project, config, { mode, password });
   },
 
-  async runSon({ project, functionId, policy }: { project: ProjectState; functionId: SonFunctionId; policy: Record<string, string | number | boolean> }, progress: Progress) {
+  async runSon({ project, functionId, policy, config }: { project: ProjectState; functionId: SonFunctionId; policy: Record<string, string | number | boolean>; config: RnisConfig }, progress: Progress) {
     progress(0, 2, `Running SON: ${functionId}`);
-    const result = runSonFunction(project, functionId, policy);
+    const result = runSonFunction(project, functionId, policy, config);
     progress(2, 2, 'Optimization complete');
     return result;
   },

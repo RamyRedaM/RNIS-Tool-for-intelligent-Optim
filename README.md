@@ -2,17 +2,17 @@
 
 # RF Network Intelligence Studio (RNIS)
 
-**Current Reference Version: `v2.2.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
+**Current Reference Version: `v2.3.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.2.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.3.0)](./releases/RNIS-offline.html)
 
 *Single-file, zero-install desktop browser app · Works completely offline · Download and double-click to launch*
 
-<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) · [View Changelog](./CHANGELOG.md)</sub>
+<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) · [View Changelog](./CHANGELOG.md)</sub>
 
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.2.0-0071E3?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.3.0-0071E3?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-1D1D1F?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
@@ -53,7 +53,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 ### Option A — Run the Offline HTML File (Recommended for Optimizers)
 1. Click **[Download Offline HTML Tool (`RNIS-offline.html`)](./releases/RNIS-offline.html)** at the top of this page (on GitHub, click **Download raw file**).
 2. Double-click the downloaded `.html` file to open it in **Chrome**, **Edge**, **Safari**, or **Firefox**.
-3. Click **Load Faulty Demo** to explore a 48-site, 721-cell multi-RAT network immediately, or click **Import Files** to load your own data.
+3. Click **Load Faulty Demo** to explore a 48-site, 757-cell multi-RAT network immediately, or click **Import Files** to load your own data.
 
 > **Offline Note:** When launched from `file://` or without an internet connection, RNIS automatically switches to the built-in **Offline Vector Map** with zero external network calls. All analytics, parsing, auditing, and KML/XLSX exports work 100% offline.
 
@@ -180,7 +180,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.2.0`** *(current)* | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
+| **`v2.3.0`** *(current)* | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
+| `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
 | `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
 | `v2.0.0` | `v2` | 2026-12-31 | Complete 13-view RNIS workbench, CSDB Schema Learner, Nokia RAML parser, KPI & Area engine, 3GPP rules, KML/XLSX/`.rnisproj` | — |
 
@@ -229,25 +230,54 @@ To enable live interactive **Google Maps** when hosting the web app:
 
 ---
 
+## SON Planning
+
+The **SON** screen holds 20 planning functions. Each one lists its inputs, proposes changes with a reason, and changes nothing by itself.
+
+| Group | Functions |
+| :--- | :--- |
+| Planning | New site draft, eNB and gNB automatic planning, new and changed cell detection |
+| Neighbours | ANR, 5G anchors and IPsec check, LTE to 3G and 2G, LTE cleanup and blacklist |
+| Codes and frequencies | PCI and PSC reuse (all, LTE, 5G), PRACH (all, LTE, 5G), BCCH and BSIC |
+| Mobility and load | LTE mobility robustness, 3G load balancing |
+| Diagnostics | Crossed antennas, energy saving, 5G sleeping cells |
+
+**Additional files** (SON Feeds menu, CSV or Excel)
+
+| Feed | Required columns | Optional columns |
+| :--- | :--- | :--- |
+| Handover statistics | Source cell, target cell, HO attempts | Successes, too late, too early, ping-pong, inter-frequency, date or period days |
+| Hourly profiles | Cell name, time, one load column | DL PRB, RRC users, SgNB users, traffic, RTWP, DL power, code usage |
+| Alarms | Cell name | Title, severity, start time, cleared time, maintenance |
+
+**From proposal to plan**
+1. Run a function, approve the rows you want, and press **Queue Approved**.
+2. Open **Change Queue**. Conflicting changes block the XML export until you remove one of them.
+3. Export **Plan XML** and **Rollback**, or Excel and CSV for the full list.
+
+The XML holds only approved changes to objects that exist in your loaded dump, with their real distName and raw value. New sites, new neighbours and recommendations are in Excel and CSV only, because their object IDs come from the operator. The XML is a draft: validate it in your network manager before activation.
+
+---
+
 ## Simulations & Test Results
 
-Results for `v2.2.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
+Results for `v2.3.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
 
 | Suite | Result |
 | :--- | :--- |
-| Automated tests (`npm test`) | 139 of 139 passed |
-| Browser audit, opened from `file://` in Chromium | 102 of 102 passed |
+| Automated tests (`npm test`) | 182 of 182 passed |
+| Browser audit, opened from `file://` in Chromium | 135 of 135 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
 
 ### Simulation 1: demo networks
 
 | | Clean demo | Faulty demo |
 | :--- | ---: | ---: |
-| Sites / cells | 48 / 720 | 48 / 721 |
+| Sites / cells | 48 / 756 | 48 / 757 |
 | Neighbour and EN-DC relations | 4,552 | 4,486 |
 | KPI values (7 days) | 13,104 | 13,104 |
 | Rule findings | 0 | 31 (8 critical, 22 major, 1 minor) |
-| CSDB and dump | 720 matched | 718 matched, 1 different, 1 only in CSDB, 1 only in dump |
+| CSDB and dump | 720 matched, 36 GSM cells without a dump | 718 matched, 36 GSM cells without a dump, 1 different, 1 only in CSDB, 1 only in dump |
 | Problem areas | 0 | 1 area of 6 sites, 1 single site, 2 single cells |
 
 The faulty demo contains 17 injected faults, and all of them are detected:
@@ -291,6 +321,17 @@ Two site databases (Excel and CSV), a zip with a 4G and a 5G Nokia-format dump, 
 | Import and analysis of 60,000 cells | about 15 s |
 | 309 MB dump with 1.19 million objects and 54,000 cells | 57 s |
 
+### Simulation 5: SON planning
+
+| Scenario | Result |
+| :--- | :--- |
+| 20 functions, each setting changed on its own | Every setting changes the result |
+| Missing inputs | Every function reports what is missing. None shows "0 problems" |
+| PCI and root counts on 8 random networks of 120 cells | Identical to a brute-force count, before and after the plan |
+| Plan XML applied to the dump, then checked with the rule audit | PCI collision, PCI confusion, root overlap and Ncs findings go to 0 |
+| Rollback XML applied afterwards | Every value restored |
+| 60,000 cells | 0.2 to 23 s per function |
+
 ### Run the simulations yourself
 
 ```bash
@@ -304,13 +345,15 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 - Nokia parameter and counter names still need a check against a real dump and KPI export. Start with those marked `C (VERIFY)`.
 - Firefox, Safari and the live Google Maps view have not been tested.
 - Rules `LTE-IDL-002` and `NR-TDD-002` are not built. Only Nokia RAML dumps are supported.
+- The plan XML has been tested only with the tool's own importer and synthetic dumps, not with NetAct. Validate it there before you activate anything.
+- 2G cells come from the site database only. 2G dump objects are not read.
 - Dumps far above 300 MB may exceed browser memory, so load only the classes you need.
 
 ---
 
 ## Roadmap & Progress
 
-Status on 2026-12-31. The `v2.2.0` foundation is done. Of the 14 planned features, 2 are started and none is finished.
+Status on 2026-12-31. The `v2.3.0` SON release is done. Of the 14 planned features, 1 is finished and 2 are started.
 
 ✅ Done · 🟡 Started · 📂 Needs real files · ⬜ Not started
 
@@ -319,16 +362,17 @@ Status on 2026-12-31. The `v2.2.0` foundation is done. Of the 14 planned feature
 | **2.2** | | Full QA audit: import, correlation, KPI, areas, rules, exports | ✅ Done | See [CHANGELOG](./CHANGELOG.md) |
 | | | 70 of 72 planned rules | ✅ Done | `LTE-IDL-002` and `NR-TDD-002` remain open |
 | | | Background worker with progress and cancel | ✅ Done | |
-| **2.3** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| **2.3** | | 20 SON planning functions with approval queue, plan XML and rollback XML | ✅ Done | See the SON section |
+| **2.4** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
 | | 5 | Automatic tests on GitHub for each change | 🟡 Started | Tests are written, the GitHub workflow is missing |
-| **2.4** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| **2.5** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | |
-| | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
+| | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
 | | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | |
-| | 10 | PCI and root sequence proposals, as a report only | ⬜ Not started | |
+| | 10 | PCI and root sequence proposals | ✅ Done | In SON, with plan and rollback XML |
 | **3.0** | 11 | Huawei, Ericsson and ZTE dumps | ⬜ Not started | |
 | | 12 | On-disk storage for dumps above 300 MB | ⬜ Not started | |
 | | 13 | Drive test and MDT overlay from CSV | ⬜ Not started | |
@@ -346,6 +390,6 @@ Status on 2026-12-31. The `v2.2.0` foundation is done. Of the 14 planned feature
 
 <div align="center">
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.2.0`**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.3.0`**
 
 </div>
