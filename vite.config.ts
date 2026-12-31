@@ -51,6 +51,10 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      // Inline small local assets (such as the RNIS mascot badge) so standalone offline HTML works from file://
+      assetsInlineLimit: 32768,
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

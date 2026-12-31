@@ -4,6 +4,7 @@ import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../../core/project';
 import { countFindings } from '../../rules/engine';
 import type { ProjectState } from '../../model/types';
 import type { ViewId } from '../types';
+import rnisCatLogo from '../../assets/images/rnis_cat_logo_badge.jpg';
 
 interface HomeViewProps {
   project: ProjectState;
@@ -29,19 +30,27 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
   return (
     <div className="p-8 max-w-6xl mx-auto space-y-7">
       {/* Apple.com-inspired Hero */}
-      <div className="flex flex-wrap items-end justify-between gap-6 pb-6 border-b border-black/[0.08] dark:border-white/[0.1]">
-        <div className="space-y-2 max-w-2xl">
-          <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b] tabular-nums">
-            Version {RNIS_APP_VERSION} · Project Schema v{RNIS_SCHEMA_VERSION} · Local-First Workbench
+      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-6 pb-6 border-b border-black/[0.08] dark:border-white/[0.1]">
+        <div className="flex items-center gap-4 min-w-0 flex-1">
+          <img
+            src={rnisCatLogo}
+            alt="RNIS red attacking cat logo"
+            referrerPolicy="no-referrer"
+            className="w-16 h-16 sm:w-18 sm:h-18 rounded-2xl object-cover ring-2 ring-[#c1122c]/25 dark:ring-white/20 shadow-[0_8px_24px_rgba(193,18,44,0.28)] shrink-0"
+          />
+          <div className="space-y-1 min-w-0">
+            <div className="text-[12px] font-medium text-[#6e6e73] dark:text-[#86868b] tabular-nums">
+              Version {RNIS_APP_VERSION} · Project Schema v{RNIS_SCHEMA_VERSION} · Local-First Workbench
+            </div>
+            <h1 className="text-[30px] leading-[1.12] font-semibold tracking-[-0.03em] text-[#1d1d1f] dark:text-[#f5f5f7]">
+              RF Network Intelligence Studio
+            </h1>
+            <p className="text-[14.5px] leading-[1.45] text-[#515154] dark:text-[#a1a1a6] max-w-xl">
+              Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, mapping, and Google Earth export.
+            </p>
           </div>
-          <h1 className="text-[32px] leading-[1.1] font-semibold tracking-[-0.03em] text-[#1d1d1f] dark:text-[#f5f5f7]">
-            RF Network Intelligence Studio
-          </h1>
-          <p className="text-[15px] leading-[1.48] text-[#515154] dark:text-[#a1a1a6] max-w-xl">
-            Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, mapping, and Google Earth export.
-          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             onClick={() => onLoadDemo('faulty')}
             className="h-9.5 px-5 text-[13px] font-medium text-white bg-[var(--rnis-accent)] hover:bg-[var(--rnis-accent-hover)] rounded-full flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-sm"

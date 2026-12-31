@@ -58,11 +58,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
   };
 
   return (
-    <aside className="w-56 shrink-0 border-r border-black/[0.08] dark:border-white/[0.1] bg-[#fbfbfd] dark:bg-[#121214] flex flex-col justify-between overflow-y-auto">
+    <aside className="rnis-sidebar-crimson w-56 shrink-0 border-r border-[#8d0b20] dark:border-white/[0.1] text-white flex flex-col justify-between overflow-y-auto">
       <nav aria-label="Primary navigation" className="p-3 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
-            <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-[#6e6e73] dark:text-[#86868b] tracking-[0.01em]">
+            <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-white/65 tracking-[0.01em]">
               {group.label}
             </div>
             <ul className="space-y-0.5">
@@ -77,16 +77,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
                       aria-current={active ? 'page' : undefined}
                       className={`w-full h-8.5 px-2.5 rounded-lg text-[12.5px] flex items-center justify-between gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                         active
-                          ? 'bg-black/[0.065] dark:bg-white/[0.12] text-[#1d1d1f] dark:text-[#f5f5f7] font-semibold'
-                          : 'text-[#515154] dark:text-[#a1a1a6] hover:bg-black/[0.035] dark:hover:bg-white/[0.06] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7] font-normal'
+                          ? 'bg-white/[0.22] text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                          : 'text-white/85 hover:bg-white/[0.12] hover:text-white font-normal'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0 truncate">
-                        <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[var(--rnis-accent)]' : 'text-[#86868b]'}`} />
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-white' : 'text-white/70'}`} />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {cnt !== null && (
-                        <span className="text-[11px] font-medium tabular-nums text-[#6e6e73] dark:text-[#86868b]">{cnt}</span>
+                        <span className={`text-[11px] font-medium tabular-nums ${active ? 'text-white/95' : 'text-white/70'}`}>{cnt}</span>
                       )}
                     </button>
                   </li>
@@ -97,10 +97,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeView, onNavigate, projec
         ))}
       </nav>
 
-      <div className="p-4 border-t border-black/[0.06] dark:border-white/[0.08] text-[11px] text-[#6e6e73] dark:text-[#86868b] space-y-1.5">
+      <div className="p-4 border-t border-white/[0.15] text-[11px] text-white/80 space-y-1.5">
         <div className="flex items-center justify-between">
-          <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Data Summary</span>
-          <span className="tabular-nums text-[10px]">v{RNIS_APP_VERSION}</span>
+          <span className="font-semibold text-white">Data Summary</span>
+          <span className="tabular-nums text-[10px] text-white/70">v{RNIS_APP_VERSION}</span>
         </div>
         <div className="tabular-nums flex justify-between"><span>Sites</span><span>{project.sites.length.toLocaleString()}</span></div>
         <div className="tabular-nums flex justify-between"><span>Cells</span><span>{project.cells.length.toLocaleString()}</span></div>
