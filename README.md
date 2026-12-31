@@ -1,22 +1,37 @@
 <div align="center">
 
-# RF Network Intelligence Studio (RNIS)
-
-**Current Reference Version: `v2.5.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
-
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.0)](./releases/RNIS-offline.html)
-
-*Single-file, zero-install desktop browser app · Works completely offline · Download and double-click to launch*
-
-<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html) · [Online map edition with Google satellite](./releases/RNIS-online-map.html) · [View Changelog](./CHANGELOG.md)</sub>
+<img src="./src/assets/images/rnis_cat_logo_badge.jpg" alt="RNIS — Red Attacking Cat Logo" width="152" height="152" style="border-radius: 28px;" />
 
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.5.0-0071E3?style=flat-square)
-![Schema](https://img.shields.io/badge/Project%20Schema-v2-1D1D1F?style=flat-square)
+# RF Network Intelligence Studio (RNIS)
+
+**Local-First, Zero-Install RF & RAN Optimization Workbench for 2G · 3G · 4G LTE · 5G NR**
+
+**Current Reference Version:** `v2.5.0` · **Project Schema:** `v2` · **Release Date:** December 31, 2026 · **License:** [Apache 2.0](./LICENSE)
+
+<br />
+
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.0)](./releases/RNIS-offline.html)
+
+*Single-file desktop browser application · Zero installation · 100% offline · Double-click to launch*
+
+<sub>
+  <a href="./releases/RNIS-v2.5.0.html">Archived Snapshot (<code>v2.5.0</code>)</a> ·
+  <a href="./releases/RNIS-online-map.html">Online Map Edition (Google Satellite)</a> ·
+  <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./LICENSE">Apache 2.0 License</a>
+</sub>
+
+<br />
+<br />
+
+![Version](https://img.shields.io/badge/Version-v2.5.0-C8102E?style=flat-square)
+![Schema](https://img.shields.io/badge/Project%20Schema-v2-640716?style=flat-square)
+![License](https://img.shields.io/badge/License-Apache%202.0-990F24?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
-![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-515154?style=flat-square)
+![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-1D1D1F?style=flat-square)
 ![Tests](https://img.shields.io/badge/Tests-199%20%2B%20148%20browser-248A3D?style=flat-square)
 
 </div>
@@ -25,14 +40,31 @@
 
 ## Overview
 
-**RF Network Intelligence Studio (RNIS)** is a privacy-first, local-only RF optimization workbench built for RAN engineers and network optimizers. It combines **Cell Site Database (CSDB) decoding**, **Nokia RAML dump parsing**, **parameter correlation**, **OSS KPI analytics**, **spatial problem area detection**, **3GPP rule auditing**, a **2G to 5G optimization framework**, **SON planning**, **interactive Google Maps + Offline Vector mapping**, and **KML/KMZ + Excel reporting** into one clean, Apple-inspired interface.
+**RF Network Intelligence Studio (RNIS)** is an open-source, privacy-first, local-only RF optimization workbench engineered for RAN optimizers and network planning teams. It unifies **Cell Site Database (CSDB) decoding**, **Nokia RAML dump parsing**, **parameter correlation**, **OSS KPI analytics**, **spatial problem area detection**, **3GPP rule auditing**, a **2G–5G optimization framework**, **20 SON planning functions**, **interactive Google Maps + Offline Vector mapping**, and **KML/KMZ, XML & Excel reporting** inside a crisp **Marketing Crimson Red & Apple-inspired Light / OLED Dark** interface.
 
-All customer network data stays **strictly on your machine** — no backend uploads, no accounts, and no installations required.
+All customer network data stays **strictly on your machine** — no backend uploads, no accounts, no telemetry, and no installation required.
+
+```text
+  ┌───────────────────────── Local Browser Only (Zero Uploads) ─────────────────────────┐
+  │                                                                                      │
+  │  INPUTS              CORE ENGINE (Web Worker)             WORKBENCHES & OUTPUTS      │
+  │  ──────              ────────────────────────             ─────────────────────      │
+  │  • CSDB (.xlsx/.csv) ──► Schema Learner & Normalizer ──►  Inventory & Dump Explorer  │
+  │  • Nokia RAML (.xml) ──► Streaming XXE-Safe Parser   ──►  Correlation & Diffs        │
+  │  • OSS KPIs / Cntrs  ──► Counter Ratio & Trend Eng.  ──►  KPI Analytics & Areas      │
+  │  • SON Feeds         ──► 74 Rules + 64 Checkpoints   ──►  Rule Audit & 20 SON Tools  │
+  │  • GeoJSON / .rnisproj   20 SON Solvers & Plan Gen.  ──►  Sites Map / Site 360       │
+  │                                                       ──►  Plan/Rollback XML, KML,   │
+  │  All state persisted locally via IndexedDB + optional      XLSX, CSV, .rnisproj      │
+  │  AES-256-GCM encrypted .rnisproj ZIP archives.                                       │
+  └──────────────────────────────────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## Table of Contents
 
+- [Overview](#overview)
 - [What Is New](#what-is-new)
 - [Quick Start](#quick-start)
 - [Core Capabilities](#core-capabilities)
@@ -48,6 +80,8 @@ All customer network data stays **strictly on your machine** — no backend uplo
 - [Simulations & Test Results](#simulations--test-results)
 - [Roadmap & Progress](#roadmap--progress)
 - [Privacy, Security & Attribution](#privacy-security--attribution)
+- [Contributing](#contributing)
+- [License](#license)
 
 ---
 
@@ -525,10 +559,46 @@ Status on 2026-12-31, version `v2.5.0`.
 - **No Dynamic Code Execution:** Built without `eval()` or `new Function()`. Spreadsheet text exports neutralize formula-injection characters (`=`, `+`, `-`, `@`).
 - **Google Maps Platform Notice:** Live map views use the **Maps JavaScript API** via `@vis.gl/react-google-maps` (`AdvancedMarker` / `Pin` and `InfoWindow`). Usage may incur costs against your Google Cloud billing account and is subject to the [Google Maps Platform Terms of Service](https://cloud.google.com/maps-platform/terms) (including applicable regional terms). Google-sourced code snippets, if any, remain under the Apache 2.0 License.
 
+## Contributing
+
+Contributions, bug reports, real-world anonymised parameter/counter dictionary confirmations, and pull requests are welcome! Before submitting a PR:
+
+1. Run `npm test` (unit, rule, checkpoint, and SON solver checks).
+2. Run `npm run lint` and `npm run build:offline` (ensures zero external leaks in the standalone offline HTML).
+3. Update `CHANGELOG.md` and `README.md` if adding user-visible features or changing a version number.
+
+All contributions are accepted under the **Apache License 2.0**.
+
+---
+
+## License
+
+This project is open source software licensed under the **[Apache License, Version 2.0](./LICENSE)**.
+
+```text
+Copyright 2026 RF Network Intelligence Studio (RNIS) Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 ---
 
 <div align="center">
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.0`**
+<img src="./src/assets/images/rnis_cat_logo_badge.jpg" alt="RNIS" width="40" height="40" style="border-radius: 10px;" />
+
+<br />
+
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.0`** · Licensed under **Apache 2.0**
 
 </div>
