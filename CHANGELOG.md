@@ -20,6 +20,10 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 - 36 KPIs, including the first set for 2G. The new 3G, 4G and 5G KPIs have weight 0 in the Worst Cell Score.
 - 4 GSM rules: BCCH reuse, same BCCH and BSIC, channel range, LAC consistency. New rule parameter for the BCCH reuse distance.
 - Checkpoints in the Excel report and as CSV.
+- README: step-by-step guide with 18 pictures, and `tests/browser/screenshots.py` to refresh them.
+
+### Fixed
+- Inventory, Site 360 and the side panel showed no BSIC, BCCH or LAC for 2G cells.
 
 ### Changed
 - Rule Audit opens on the Optimization Framework instead of the findings.

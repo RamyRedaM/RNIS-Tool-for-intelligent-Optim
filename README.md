@@ -17,7 +17,7 @@
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
 ![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-515154?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-139%20%2B%20102%20browser-248A3D?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-199%20%2B%20148%20browser-248A3D?style=flat-square)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 ## Overview
 
-**RF Network Intelligence Studio (RNIS)** is a privacy-first, local-only RF optimization workbench built for RAN engineers and network optimizers. It combines **Cell Site Database (CSDB) decoding**, **Nokia RAML dump parsing**, **parameter correlation**, **OSS KPI analytics**, **spatial problem area detection**, **3GPP rule auditing**, **interactive Google Maps + Offline Vector mapping**, and **KML/KMZ + Excel reporting** into one clean, Apple-inspired interface.
+**RF Network Intelligence Studio (RNIS)** is a privacy-first, local-only RF optimization workbench built for RAN engineers and network optimizers. It combines **Cell Site Database (CSDB) decoding**, **Nokia RAML dump parsing**, **parameter correlation**, **OSS KPI analytics**, **spatial problem area detection**, **3GPP rule auditing**, a **2G to 5G optimization framework**, **SON planning**, **interactive Google Maps + Offline Vector mapping**, and **KML/KMZ + Excel reporting** into one clean, Apple-inspired interface.
 
 All customer network data stays **strictly on your machine** — no backend uploads, no accounts, and no installations required.
 
@@ -33,9 +33,12 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 ## Table of Contents
 
+- [What Is New](#what-is-new)
 - [Quick Start](#quick-start)
 - [Core Capabilities](#core-capabilities)
 - [How to Use the Tool (Step-by-Step)](#how-to-use-the-tool-step-by-step)
+- [Optimization Framework](#optimization-framework)
+- [SON Planning](#son-planning)
 - [Supported Input & Output Formats](#supported-input--output-formats)
 - [Maps: Google Maps & Offline Vector Mode](#maps-google-maps--offline-vector-mode)
 - [Keyboard Shortcuts & Tips](#keyboard-shortcuts--tips)
@@ -48,11 +51,25 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 ---
 
+## What Is New
+
+![Optimization Framework in Rule Audit](./docs/screenshots/09-optimization-framework.png)
+
+| Version | New features |
+| :--- | :--- |
+| **v2.4.0** | **Optimization Framework:** 64 checkpoints for 2G, 3G, 4G and 5G with editable thresholds, own checkpoints and manual reviews. 36 new KPIs, including the first 2G set. 4 GSM rules. Checkpoints in Excel and CSV. |
+| **v2.3.0** | **SON planning:** 20 functions with approval queue, plan XML with real object addresses, and rollback XML. 2G cells in the site database import. |
+| **v2.2.0** | Full QA audit: rebuilt import, 70 rules, background worker with progress and cancel, large dumps. |
+
+All changes are listed in [CHANGELOG.md](./CHANGELOG.md).
+
+---
+
 ## Quick Start
 
 ### Option A — Run the Offline HTML File (Recommended for Optimizers)
 1. Click **[Download Offline HTML Tool (`RNIS-offline.html`)](./releases/RNIS-offline.html)** at the top of this page (on GitHub, click **Download raw file**).
-2. Double-click the downloaded `.html` file to open it in **Chrome**, **Edge**, **Safari**, or **Firefox**.
+2. Double-click the downloaded `.html` file to open it in **Chrome** or **Edge**. Safari and Firefox have not been tested yet.
 3. Click **Load Faulty Demo** to explore a 48-site, 757-cell multi-RAT network immediately, or click **Import Files** to load your own data.
 
 > **Offline Note:** When launched from `file://` or without an internet connection, RNIS automatically switches to the built-in **Offline Vector Map** with zero external network calls. All analytics, parsing, auditing, and KML/XLSX exports work 100% offline.
@@ -76,6 +93,8 @@ Open `http://localhost:3000` in your browser.
 | **OSS KPI Analytics** | Calculates KPI ratios from summed counters when counters are loaded, detects degradation, and ranks worst cells. |
 | **Spatial Problem Areas** | Convex-hull clustering that separates true multi-site RF **Areas** from isolated single-site faults or layer-wide issues. |
 | **3GPP Rule Audit Packs** | 74 rules. Evaluates LTE, 5G NR, EN-DC, UMTS, and GSM checks (PCI/PSC clashes, mod-3, missing/one-way relations, stale external PCI, off-raster GSCN, etc.) with rule-to-KPI linking and auditable exceptions. |
+| **Optimization Framework** | 64 editable checkpoints for 2G to 5G: bottlenecks, core KPIs and levers, with status, affected cells and next step. |
+| **SON Planning** | 20 functions for planning, neighbours, PCI, PRACH, BCCH, mobility, load, energy and faults. Approved changes become a plan XML with a rollback file. |
 | **Sites Map (Dual Engine)** | Switch instantaneously between **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) and the built-in **Offline Vector Canvas** with identical geodesic RF sector rings. |
 | **Site 360** | Polar sector diagram, embedded Google Maps location preview, full cell table, and site-scoped rule findings in one view. |
 | **Export Centre** | Generates OGC KML 2.2 (Google Earth Pro & Web-safe profiles), multi-sheet Excel (`.xlsx`), formula-safe CSV, anonymised CSDB, and SHA-256 verified `.rnisproj` archives. |
@@ -85,149 +104,108 @@ Open `http://localhost:3000` in your browser.
 
 ## How to Use the Tool (Step-by-Step)
 
-### 1. Explore with Built-In Demo Data (Fastest)
-- Open **Home** and click **Load Faulty Demo** (injects realistic PCI collisions, missing azimuths, off-raster GSCN, one-way/stale relations, and a multi-site degraded corridor) or **Load Clean Demo** (baseline network with zero S/D rule findings).
-- Sidebar counts update live across **Inventory**, **Dump Explorer**, **Correlation**, **Problem Areas**, and **Rule Audit**.
+The pictures show the built-in demo network and the synthetic sample files in [`tests/fixtures`](./tests/fixtures). To follow along without your own data, do step 1, press **Load Faulty Demo**, and continue with step 5.
 
-### 2. Import Your Real Network Files
-- Navigate to **Import Wizard**.
-- Upload one or more files:
-  - **CSDB** (`.xlsx`, `.xlsm`, or `.csv`): Review the auto-mapped columns from the Schema Learner and confirm.
-  - **Nokia RAML Dump** (`.xml`, `.gz`, or `.zip`): Parsed incrementally without uploading anything off your computer.
-  - **OSS KPI Export** (`.xlsx` or `.csv`): Counter-level ratios are recomputed accurately.
-- Commit the import to build the unified canonical site/node/sector/cell model and trigger automatic correlation.
+### Step 1: Open the tool
+1. Open `RNIS-offline.html`. Nothing is installed or uploaded.
+2. Press **Load Faulty Demo** to explore, or **Import Files** to use your own data.
 
-### 3. Inspect Inventory & Live Dump
-- **Inventory**: Filter and search across all cells by Site, Cell Name, MRBTS ID, Technology (`2G` / `3G` / `4G LTE` / `5G NR`), Band, PCI/PSC, EARFCN/NR-ARFCN, or TAC/LAC.
-- **Dump Explorer**: Browse parsed managed objects (`LNCEL`, `NRCELL`, `LNREL`, etc.) and verify Parameter Resolver mappings.
+![Home screen with the demo buttons and the workflow guide](./docs/screenshots/01-home.png)
 
-### 4. Reconcile CSDB vs. Dump Discrepancies
-- Open **Correlation** to inspect mismatches (PCI, TAC, EARFCN, Tilt, Azimuth, Admin State, Cell Name).
-- For each diff, choose **Accept Dump** (updates the live cell model and marks analysis stale), **Keep CSDB**, or **Flag**.
+### Step 2: Import the site database
+1. Open **Import Wizard**, tab **CSDB (Excel/CSV)**, and choose one or more files.
+2. Check the field chosen for each column, and correct it in the list if needed.
+3. Press **Import**. Save a template if you receive the same layout again.
 
-### 5. Analyse KPIs & Problem Areas
-- Open **KPI Analytics** to switch KPIs, review trend charts, and drill into worst-performing cells.
-- Open **Problem Areas** to separate true localized clusters (**Area** / **Small group**) from isolated faults. Click any area to jump straight to it on the map.
+![Site database import with the suggested field for each column](./docs/screenshots/02-import-site-database.png)
 
-### 6. Run 3GPP Rule Audit
-- Open **Rule Audit** and press **Recalculate** whenever inputs, correlation diffs, or settings change.
-- Click any violation to inspect exact evidence, 3GPP references, and recommendations in the right-hand inspector panel.
-- Add documented **Rule Exceptions** with your own reason and expiry date. Every exception is recorded in the **Activity & Audit Log**.
+### Step 3: Load the Nokia dump
+1. Change to the tab **Nokia RAML Dump** and choose `.xml`, `.gz` or `.zip` files.
+2. Keep the selected classes, or tick others, and press **Load Classes**.
 
-### 7. Inspect Sites on the Map & Site 360
-- Open **Sites Map** to view every site geographically:
-  - In the hosted web app with a key, toggle **Google Maps** (`Hybrid`, `Roadmap`, `Satellite`, `Terrain`) or **Offline Vector**.
-  - Toggle **Site Pins**, **Sectors**, **Areas**, and **Violations**.
-  - Switch ring sizing (**Adaptive**, **Urban 400m**, **Suburban 800m**, **Rural 1500m**) and color palettes (**Traffic-light** or **Color-blind safe**).
-  - Use **Ruler** to measure geodesic distance between any two points.
-  - Upload a custom **GeoJSON** boundary overlay directly from disk.
-  - Click any **site pin** to open its summary card and click **Open Site 360**.
-- Open **Site 360** to examine the **Polar Sector Diagram** side-by-side with the **Site Location (Google Maps)** preview, full cell parameter table, and site-specific rule findings.
+![Dump import with the list of object classes](./docs/screenshots/03-import-dump.png)
 
-### 8. Export Reports & Save Your Project
-- Open **Export Centre** to download:
-  - **Google Earth KML 2.2** (Pro or Web-safe profile), filtered by technology, region, cluster, band, KPI class or problem area
-  - **Excel Audit Workbook (`.xlsx`)** (multi-sheet pure-TypeScript export)
-  - **Anonymised CSDB (`.csv`)** (strips original site codes and coordinates for safe external sharing)
-  - **Encrypted or Plain `.rnisproj` Archive** (full or lite mode, SHA-256 verified manifest)
-- Use the top-right **Save** / **Open** buttons anytime to archive or resume a `.rnisproj` workspace.
+### Step 4: Import the KPIs
+1. Change to the tab **OSS KPIs** and choose the export file.
+2. Check time, cell and KPI columns. Counters are recognised by name, or can be bound in **Settings, KPI Catalog**.
+3. Set time zone and percent scale, then press **Import KPIs**.
 
-### 9. Customize Thresholds & Run Self-Tests
-- Open **Settings** to change thresholds, KPI definitions, band tables, the Nokia parameter dictionary and the time zone. Then press **Recalculate** in the top bar.
-- To use vendor counters, set `vendorBinding` in the KPI catalog, for example `num=COUNTER_A; den=COUNTER_B`.
-- Open **Help & Self-Test** and click **Run Golden Self-Test (26 checks)** to verify math, geodesy, parser, and KPI accuracy directly in your browser.
+![KPI import with the use of each column](./docs/screenshots/04-import-kpis.png)
 
----
+### Step 5: Check the inventory
+1. Open **Inventory** and use the search and the technology filter in the top bar.
+2. Click a cell to see its parameters, KPIs and findings on the right.
+3. Export the filtered list as CSV or Excel. **Dump Explorer** shows the raw objects behind it.
 
-## Supported Input & Output Formats
+![Cell inventory](./docs/screenshots/05-inventory.png)
 
-| Direction | Formats | Notes |
-| :--- | :--- | :--- |
-| **Inputs** | `.xlsx`, `.xlsm`, `.csv` | CSDB site databases & OSS KPI reports (incl. DMS coordinates) |
-| **Inputs** | `.xml`, `.gz`, `.zip` | Nokia RAML configuration dumps (streaming, XXE-safe) |
-| **Inputs** | `.geojson`, `.json` | Optional map boundary overlays |
-| **Inputs** | `.rnisproj` | Plain or AES-256-GCM encrypted RNIS project archives |
-| **Outputs** | `.kml` | OGC KML 2.2 (Google Earth Pro & Web-safe profiles) |
-| **Outputs** | `.xlsx` | Multi-sheet audit workbook (pure-TS, no Excel needed) |
-| **Outputs** | `.csv` | Formula-injection-neutralized & optional anonymised CSDB |
-| **Outputs** | `.rnisproj` | Full/Lite ZIP with SHA-256 integrity manifest |
+### Step 6: Resolve differences between database and dump
+1. Open **Correlation** and select **Matched with discrepancies**.
+2. For each difference choose **Accept dump**, **Keep CSDB** or **Flag**.
+3. Press **Recalculate** in the top bar.
 
----
+![Correlation with one PCI difference](./docs/screenshots/06-correlation.png)
 
-## Maps: Google Maps & Offline Vector Mode
+### Step 7: Analyse KPIs and worst cells
+1. Open **KPI Analytics**, choose a KPI and the period.
+2. Read trend, status distribution and the ranked worst cells. Click a cell for details.
 
-- **Online (Hosted Web App with API key):** Defaults to **Google Maps** (`Hybrid` imagery) showing KPI-colored site pins, clickable `InfoWindow` summaries, concentric RF sector rings, problem area hulls, violation lines, and a geodesic ruler.
-- **Offline (`file://`, no internet, or no key):** Automatically switches to the **Offline Vector Canvas** with identical RF sector geometry, pan/zoom, hit-testing, hulls, violation lines, ruler, and GeoJSON overlays.
-- The downloadable offline file contains no Google Maps code. The toggle appears only in the hosted web app with a key.
+![KPI trend, status distribution and worst cells](./docs/screenshots/07-kpi-analytics.png)
 
----
+### Step 8: Separate areas from single faults
+1. Open **Problem Areas**. An **Area** is a real cluster, the others are single sites or cells.
+2. Read the start time, the common factors and the first checks, or press **Inspect on Map**.
 
-## Keyboard Shortcuts & Tips
+![Problem areas with common factors and first checks](./docs/screenshots/08-problem-areas.png)
 
-| Shortcut / Action | Behavior |
-| :--- | :--- |
-| `Ctrl + K` / `Cmd + K` | Focus global search (site, cell, MRBTS ID, PCI) |
-| **Mouse Wheel** (Offline Map) | Smooth zoom in/out around map canvas |
-| **Click + Drag** (Offline Map) | Pan across the network |
-| **Theme Switch (Sun/Moon)** | Instant Light / OLED Dark mode toggle |
-| **Activity & Audit Log** (bottom bar) | Expand to inspect timestamped actions and cancel running jobs |
+### Step 9: Work through the optimization checkpoints
+1. Open **Rule Audit**. The first tab is the **Optimization Framework**. Click a technology tile to filter.
+2. Start with **Act**, then **Watch**. Open a checkpoint to see the affected cells, and to record a review and a note.
+3. Press **Edit thresholds** to enter your own targets, add checkpoints or restore the defaults. Press **Save thresholds**.
 
----
+![Editing the thresholds of the checkpoints](./docs/screenshots/10-edit-thresholds.png)
 
-## Version Tracking & Release Policy
+### Step 10: Review the rule findings
+1. Open the tab **Findings** and filter by rule, severity, technology or basis.
+2. Click a finding for evidence, reference and recommendation.
+3. Press **Accept** to record an exception with reason and expiry date. **Rule Coverage** shows what was evaluated and switches rules on or off.
 
-RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change is easy to trace and compare:
+![Rule findings with evidence](./docs/screenshots/11-rule-findings.png)
 
-| Version | Schema | Date | Summary | Offline File |
-| :--- | :--- | :--- | :--- | :--- |
-| **`v2.4.0`** *(current)* | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
-| `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
-| `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
-| `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
-| `v2.0.0` | `v2` | 2026-12-31 | Complete 13-view RNIS workbench, CSDB Schema Learner, Nokia RAML parser, KPI & Area engine, 3GPP rules, KML/XLSX/`.rnisproj` | — |
+### Step 11: Plan corrections with SON
+1. Open **SON** and choose a function. **SON Feeds** loads handover statistics, hourly profiles and alarms where a function needs them.
 
-See full details in **[CHANGELOG.md](./CHANGELOG.md)**.
+![SON functions with their data readiness](./docs/screenshots/12-son-functions.png)
 
-### Checklist When Bumping a New Version
-1. Update `"version"` in `package.json`.
-2. Update `RNIS_APP_VERSION` in `src/core/project.ts` (and `RNIS_SCHEMA_VERSION` only for breaking `.rnisproj` changes).
-3. Add a new section to `CHANGELOG.md` and update the version badge + download links in `README.md`.
-4. Run `npm run build:offline` — this automatically writes `dist/RNIS.html`, `releases/RNIS-v<version>.html`, and updates `releases/RNIS-offline.html`.
+2. Set the parameters and press **Run**. Compare before and after, then approve the changes you want and press **Queue Approved**.
 
----
+![PCI proposal with before and after](./docs/screenshots/13-son-proposal.png)
 
-## Local Development & Building
+3. Open **Change Queue** and export **Plan XML** and **Rollback**, or Excel and CSV. Validate the plan in your network manager before activation.
 
-```bash
-# Install dependencies
-npm install
+![Change queue with the export buttons](./docs/screenshots/14-change-queue.png)
 
-# Run development server on http://localhost:3000
-npm run dev
+### Step 12: Look at the network on the map
+1. Open **Sites Map**. Choose sector size and palette, and switch areas and violations on or off.
+2. Measure distances with **Ruler**, or load a **GeoJSON** boundary.
 
-# Strict TypeScript check
-npm run lint
+![Offline vector map with a problem area](./docs/screenshots/15-sites-map.png)
 
-# Build production web bundle
-npm run build
+3. Open **Site 360** for the sector diagram, all cells and all findings of one site.
 
-# Build & verify single-file offline HTML + publish to releases/
-npm run build:offline
+![Site 360 with sector diagram and cell table](./docs/screenshots/16-site-360.png)
 
-# Run offline verification check on an existing bundle
-npm run check:offline
-```
+### Step 13: Export reports and save the project
+1. Open **Export Centre** for Google Earth KML or KMZ, the Excel report, worst cells, or an anonymised site list.
+2. Save the project as `.rnisproj`, with a password if you want it encrypted. **Open** in the top bar loads it again.
 
----
+![Export Centre](./docs/screenshots/17-export-centre.png)
 
-## Optional Google Maps API Setup
+### Step 14: Adjust the settings
+1. Open **Settings** for rule parameters, KPI catalog, checkpoints, band tables, Nokia parameters and time zone. Press **Apply Changes**, then **Recalculate**.
+2. Open **Help & Self-Test** and press **Run Golden Self-Test** to run the 26 built-in checks in your browser.
 
-To enable live interactive **Google Maps** when hosting the web app:
-1. Copy `.env.example` to `.env`.
-2. Set `VITE_GOOGLE_MAPS_API_KEY="YOUR_API_KEY"`.
-3. Enable **Maps JavaScript API** on your Google Cloud project and restrict the key to your authorized HTTP referrers before production use ([API Key Restrictions Guide](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys)).
-
-> If `VITE_GOOGLE_MAPS_API_KEY` is omitted, RNIS still runs fully and automatically uses the **Offline Vector Map**.
+![Rule parameters in Settings](./docs/screenshots/18-settings.png)
 
 ---
 
@@ -281,6 +259,101 @@ The XML holds only approved changes to objects that exist in your loaded dump, w
 
 ---
 
+## Supported Input & Output Formats
+
+| Direction | Formats | Notes |
+| :--- | :--- | :--- |
+| **Inputs** | `.xlsx`, `.xlsm`, `.csv` | CSDB site databases & OSS KPI reports (incl. DMS coordinates) |
+| **Inputs** | `.csv`, `.xlsx` | SON feeds: handover statistics, hourly profiles, alarms |
+| **Inputs** | `.xml`, `.gz`, `.zip` | Nokia RAML configuration dumps (streaming, XXE-safe) |
+| **Inputs** | `.geojson`, `.json` | Optional map boundary overlays |
+| **Inputs** | `.rnisproj` | Plain or AES-256-GCM encrypted RNIS project archives |
+| **Outputs** | `.kml` | OGC KML 2.2 (Google Earth Pro & Web-safe profiles) |
+| **Outputs** | `.xlsx` | Multi-sheet audit workbook (pure-TS, no Excel needed) |
+| **Outputs** | `.xml` | SON plan and rollback drafts (Nokia RAML 2.0) |
+| **Outputs** | `.csv` | Formula-injection-neutralized & optional anonymised CSDB |
+| **Outputs** | `.rnisproj` | Full/Lite ZIP with SHA-256 integrity manifest |
+
+---
+
+## Maps: Google Maps & Offline Vector Mode
+
+- **Online (Hosted Web App with API key):** Defaults to **Google Maps** (`Hybrid` imagery) showing KPI-colored site pins, clickable `InfoWindow` summaries, concentric RF sector rings, problem area hulls, violation lines, and a geodesic ruler.
+- **Offline (`file://`, no internet, or no key):** Automatically switches to the **Offline Vector Canvas** with identical RF sector geometry, pan/zoom, hit-testing, hulls, violation lines, ruler, and GeoJSON overlays.
+- The downloadable offline file contains no Google Maps code. The toggle appears only in the hosted web app with a key.
+
+---
+
+## Keyboard Shortcuts & Tips
+
+| Shortcut / Action | Behavior |
+| :--- | :--- |
+| `Ctrl + K` / `Cmd + K` | Focus global search (site, cell, MRBTS ID, PCI) |
+| **Mouse Wheel** (Offline Map) | Smooth zoom in/out around map canvas |
+| **Click + Drag** (Offline Map) | Pan across the network |
+| **Theme Switch (Sun/Moon)** | Instant Light / OLED Dark mode toggle |
+| **Activity & Audit Log** (bottom bar) | Expand to inspect timestamped actions and cancel running jobs |
+
+---
+
+## Version Tracking & Release Policy
+
+RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change is easy to trace and compare:
+
+| Version | Schema | Date | Summary | Offline File |
+| :--- | :--- | :--- | :--- | :--- |
+| **`v2.4.0`** *(current)* | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
+| `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
+| `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
+| `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
+| `v2.0.0` | `v2` | 2026-12-31 | Complete 13-view RNIS workbench, CSDB Schema Learner, Nokia RAML parser, KPI & Area engine, 3GPP rules, KML/XLSX/`.rnisproj` | — |
+
+See full details in **[CHANGELOG.md](./CHANGELOG.md)**.
+
+### Checklist When Bumping a New Version
+1. Update `"version"` in `package.json`.
+2. Update `RNIS_APP_VERSION` in `src/core/project.ts` (and `RNIS_SCHEMA_VERSION` only for breaking `.rnisproj` changes).
+3. Add a new section to `CHANGELOG.md` and update the version badge + download links in `README.md`.
+4. Run `npm run build:offline` — this automatically writes `dist/RNIS.html`, `releases/RNIS-v<version>.html`, and updates `releases/RNIS-offline.html`.
+5. Run `python3 tests/browser/screenshots.py` to refresh the pictures in this file (needs Playwright and Pillow).
+
+---
+
+## Local Development & Building
+
+```bash
+# Install dependencies
+npm install
+
+# Run development server on http://localhost:3000
+npm run dev
+
+# Strict TypeScript check
+npm run lint
+
+# Build production web bundle
+npm run build
+
+# Build & verify single-file offline HTML + publish to releases/
+npm run build:offline
+
+# Run offline verification check on an existing bundle
+npm run check:offline
+```
+
+---
+
+## Optional Google Maps API Setup
+
+To enable live interactive **Google Maps** when hosting the web app:
+1. Copy `.env.example` to `.env`.
+2. Set `VITE_GOOGLE_MAPS_API_KEY="YOUR_API_KEY"`.
+3. Enable **Maps JavaScript API** on your Google Cloud project and restrict the key to your authorized HTTP referrers before production use ([API Key Restrictions Guide](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys)).
+
+> If `VITE_GOOGLE_MAPS_API_KEY` is omitted, RNIS still runs fully and automatically uses the **Offline Vector Map**.
+
+---
+
 ## Simulations & Test Results
 
 Results for `v2.4.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
@@ -288,7 +361,7 @@ Results for `v2.4.0` on 2026-12-31. All data is synthetic. No real operator file
 | Suite | Result |
 | :--- | :--- |
 | Automated tests (`npm test`) | 199 of 199 passed |
-| Browser audit, opened from `file://` in Chromium | 147 of 147 passed |
+| Browser audit, opened from `file://` in Chromium | 148 of 148 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
 
 ### Simulation 1: demo networks
@@ -385,7 +458,14 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2026-12-31. The `v2.4.0` release with the Optimization Framework is done. Of the 14 planned features, 1 is finished and 2 are started.
+Status on 2026-12-31, version `v2.4.0`.
+
+| | Done | Started | Needs real files | Not started | Total |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| **Planned features (1 to 14)** | 1 | 2 | 1 | 10 | 14 |
+| **Foundation work, not numbered** | 6 | 0 | 0 | 0 | 6 |
+
+**Next:** feature 1. The Nokia parameter names and KPI counters must be checked with a real dump and KPI export before results are used on a live network.
 
 ✅ Done · 🟡 Started · 📂 Needs real files · ⬜ Not started
 
@@ -394,17 +474,18 @@ Status on 2026-12-31. The `v2.4.0` release with the Optimization Framework is do
 | **2.2** | | Full QA audit: import, correlation, KPI, areas, rules, exports | ✅ Done | See [CHANGELOG](./CHANGELOG.md) |
 | | | 74 rules, including 4 for GSM | ✅ Done | `LTE-IDL-002` and `NR-TDD-002` remain open |
 | | | Background worker with progress and cancel | ✅ Done | |
-| **2.3** | | 20 SON planning functions with approval queue, plan XML and rollback XML | ✅ Done | See the SON section |
-| **2.4** | | Optimization Framework with editable checkpoints for 2G to 5G | ✅ Done | Rule Audit, first tab |
+| **2.3** | | 20 SON planning functions with approval queue, plan XML and rollback XML | ✅ Done | See [SON Planning](#son-planning) |
+| **2.4** | | Optimization Framework with editable checkpoints for 2G to 5G | ✅ Done | 64 checkpoints, 36 KPIs, see [Optimization Framework](#optimization-framework) |
+| | | Step-by-step guide with pictures | ✅ Done | Pictures are taken by a script |
 | **2.5** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
-| | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | |
-| | 3 | Golden parameter audit from an Excel template | ⬜ Not started | |
+| | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | SON can already compare PCI, root sequence and area code with a saved baseline |
+| | 3 | Golden parameter audit from an Excel template | ⬜ Not started | Checkpoints cover KPIs and rules, not parameter targets |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
-| | 5 | Automatic tests on GitHub for each change | 🟡 Started | Tests are written, the GitHub workflow is missing |
+| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 199 unit and 148 browser checks are written, the GitHub workflow is missing |
 | **2.6** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
-| | 7 | Handover KPIs per neighbour relation | ⬜ Not started | |
+| | 7 | Handover KPIs per neighbour relation | ⬜ Not started | SON reads handover statistics per relation, but KPI Analytics does not show them yet |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
-| | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | |
+| | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | Checkpoints give a next step per topic, not per cell |
 | | 10 | PCI and root sequence proposals | ✅ Done | In SON, with plan and rollback XML |
 | **3.0** | 11 | Huawei, Ericsson and ZTE dumps | ⬜ Not started | |
 | | 12 | On-disk storage for dumps above 300 MB | ⬜ Not started | |

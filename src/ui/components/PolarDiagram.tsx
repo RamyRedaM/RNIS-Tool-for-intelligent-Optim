@@ -1,3 +1,4 @@
+import { cellCode } from '../../model/cellFields';
 import React from 'react';
 import type { Cell, Tech } from '../../model/types';
 import { bandApproxFreqMHz } from '../../model/bands';
@@ -92,7 +93,7 @@ export const PolarDiagram: React.FC<PolarDiagramProps> = ({ cells, selectedCellK
             className="cursor-pointer transition-opacity hover:opacity-90"
             onClick={() => onSelectCell?.(c.cellKey)}
           >
-            <title>{`${c.cellName} · ${c.tech} ${c.band} · Az ${c.azimuthDeg}° · PCI ${c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '-'}`}</title>
+            <title>{`${c.cellName} · ${c.tech} ${c.band} · Az ${c.azimuthDeg}° · PCI ${cellCode(c) ?? '-'}`}</title>
           </path>
         );
       })}

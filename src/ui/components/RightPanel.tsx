@@ -1,3 +1,4 @@
+import { cellArea, cellCarrier, cellCode } from '../../model/cellFields';
 import React from 'react';
 import { X, Compass, MapPin } from 'lucide-react';
 import type { ProjectState } from '../../model/types';
@@ -99,9 +100,9 @@ export const RightPanel: React.FC<RightPanelProps> = ({ project, selection, onCl
               <span className="text-[#6e6e73] dark:text-[#86868b]">Azimuth</span><span className="text-right">{cell.isOmni ? 'OMNI' : (cell.azimuthDeg === null ? 'MISSING' : `${cell.azimuthDeg}°`)}</span>
               <span className="text-[#6e6e73] dark:text-[#86868b]">Tilt (M / E)</span><span className="text-right">{cell.mechTiltDeg ?? '-'}° / {cell.elecTiltDeg ?? '-'}°</span>
               <span className="text-[#6e6e73] dark:text-[#86868b]">Height AGL</span><span className="text-right">{cell.heightAglM ?? '-'} m</span>
-              <span className="text-[#6e6e73] dark:text-[#86868b]">PCI / PSC / BCCH</span><span className="font-mono text-right">{cell.lte?.pci ?? cell.nr?.pci ?? cell.umts?.psc ?? cell.gsm?.bcch ?? '-'}</span>
-              <span className="text-[#6e6e73] dark:text-[#86868b]">Carrier</span><span className="font-mono text-right">{cell.lte?.earfcnDl ?? cell.nr?.arfcnDl ?? cell.umts?.uarfcnDl ?? '-'}</span>
-              <span className="text-[#6e6e73] dark:text-[#86868b]">TAC / LAC</span><span className="font-mono text-right">{cell.lte?.tac ?? cell.nr?.tac ?? cell.umts?.lac ?? cell.gsm?.lac ?? '-'}</span>
+              <span className="text-[#6e6e73] dark:text-[#86868b]">PCI / PSC / BSIC</span><span className="font-mono text-right">{cellCode(cell) ?? '-'}</span>
+              <span className="text-[#6e6e73] dark:text-[#86868b]">Carrier</span><span className="font-mono text-right">{cellCarrier(cell) ?? '-'}</span>
+              <span className="text-[#6e6e73] dark:text-[#86868b]">TAC / LAC</span><span className="font-mono text-right">{cellArea(cell) ?? '-'}</span>
               {(cell.lte?.rsi !== undefined || cell.nr?.rsi !== undefined) && (
                 <><span className="text-[#6e6e73] dark:text-[#86868b]">RSI / ZCZC</span><span className="font-mono text-right">{cell.lte?.rsi ?? cell.nr?.rsi ?? '-'} / {cell.lte?.zczc ?? cell.nr?.zczc ?? '-'}</span></>
               )}

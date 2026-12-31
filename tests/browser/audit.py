@@ -92,6 +92,7 @@ with sync_playwright() as p:
     pg.fill('#global-search', ''); nav(pg, 'Inventory'); pg.get_by_role('button', name='Next').click(); pg.fill('#global-search', 'DXB01'); pg.wait_for_timeout(200)
     check('Filtering from page 2 goes back to page 1', 'Page 1 of' in text(pg) and pg.locator('tbody tr').count() > 0)
     pg.fill('#global-search', ''); pg.get_by_label('Technology filter').select_option('5G'); check('Technology filter', '144 matching cells' in text(pg), text(pg)[:200])
+    pg.get_by_label('Technology filter').select_option('2G'); check('Inventory shows BSIC, BCCH and LAC of 2G cells', re.search(r'DXB001_G09_S2 2G GSM900 120° \d\d \S* ?\d+ 2001', text(pg)), text(pg)[:500]); pg.get_by_label('Technology filter').select_option('5G')
     for h in ['Site', 'Cell Name', 'Tech', 'Band', 'Azimuth', 'PCI / PSC']:
         btn = pg.locator('thead button').filter(has_text=h).first; a = pg.inner_text('tbody'); btn.click(); c = pg.inner_text('tbody'); btn.click(); d = pg.inner_text('tbody')
         check(f'Sort by {h}', h in ('Tech', 'Band') or len({a, c, d}) > 1)
