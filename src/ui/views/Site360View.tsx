@@ -154,7 +154,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
                 </div>
                 <p className="text-slate-500 max-w-xs">
                   {hasValidCoords
-                    ? 'Google Maps needs the web version and an API key. The offline map is always available.'
+                    ? 'For satellite imagery here, use the online map edition and switch on Satellite in Sites Map. The offline map is always available.'
                     : 'This site is missing valid latitude/longitude coordinates.'}
                 </p>
                 {onOpenSitesMap && (

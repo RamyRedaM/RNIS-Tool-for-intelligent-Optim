@@ -13,6 +13,7 @@ import {
 import { buildSectorRingPolygon, computeAdaptiveSiteRadii, geoJsonLines, haversineMeters, robustBounds } from '../../geo/geodesy';
 import { bandApproxFreqMHz } from '../../model/bands';
 import { computeCellRingRadii, getPalette } from '../../export/kmlExporter';
+import { getMapsKey, googleIsOn } from './mapsKey';
 import type { Cell, ProjectState, Site } from '../../model/types';
 import type { AppFilters, SelectionState } from '../types';
 
@@ -40,21 +41,26 @@ interface GoogleSitesMapProps {
 
 const DEFAULT_CENTER = { lat: 25.2048, lng: 55.2708 };
 
-function getMapsApiKey(): string {
-  try {
-    return (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
-  } catch {
-    return '';
-  }
-}
+/** False only in the offline build, which has no Google code. */
+export const googleMapsBuild = true;
+export const canUseGoogleMaps = googleIsOn;
 
-export function canUseGoogleMaps(): boolean {
-  const key = getMapsApiKey();
-  if (!key) return false;
-  if (typeof window === 'undefined') return false;
-  if (window.location.protocol === 'file:') return false;
-  return navigator.onLine !== false;
-}
+/** Google Maps slows down with many thousands of shapes, so large networks draw what is in view, up to these limits. */
+export const MAX_MAP_PINS = 400;
+export const MAX_MAP_SECTORS = 3000;
+interface Box { south: number; north: number; west: number; east: number }
+const inBox = (b: Box, lat: number, lon: number) => lat >= b.south && lat <= b.north && (b.west <= b.east ? lon >= b.west && lon <= b.east : lon >= b.west || lon <= b.east);
+
+/** Reports the visible area each time the map comes to rest. */
+const ViewWatcher: React.FC<{ onView: (b: Box) => void }> = ({ onView }) => {
+  const map = useMap();
+  useEffect(() => {
+    if (!map) return;
+    const l = map.addListener('idle', () => { const b = map.getBounds()?.toJSON(); if (b) onView(b); });
+    return () => l.remove();
+  }, [map, onView]);
+  return null;
+};
 
 const SitePinMarker: React.FC<{
   site: Site;
@@ -167,6 +173,7 @@ interface InnerOverlaysProps {
   project: ProjectState;
   visibleSites: Site[];
   visibleCells: Cell[];
+  allBands: string[];
   kpiStatusByCell: Record<string, string>;
   paletteMode: 'traffic' | 'colorblind';
   radiusMode: 'adaptive' | 'urban' | 'suburban' | 'rural';
@@ -180,13 +187,54 @@ interface InnerOverlaysProps {
   fitTrigger?: number;
   onSelectCell?: (cellKey: string) => void;
   onSelectSite?: (siteKey: string) => void;
-  onSwitchToOffline?: () => void;
 }
+
+/** Google calls window.gm_authFailure when it refuses the key. The map library does not handle it. It stays refused until the page is reloaded. */
+let keyRefused = false;
+
+/** Says why the map is missing. It sits beside the map, because the map draws nothing until Google has loaded. */
+const LoadProblem: React.FC<{ onSwitchToOffline?: () => void }> = ({ onSwitchToOffline }) => {
+  const status = useApiLoadingStatus();
+  const [slow, setSlow] = useState(false);
+  const [refused, setRefused] = useState(keyRefused);
+  useEffect(() => {
+    const w = window as unknown as { gm_authFailure?: () => void };
+    w.gm_authFailure = () => { keyRefused = true; setRefused(true); };
+    return () => { w.gm_authFailure = () => { keyRefused = true; }; };
+  }, []);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), 20000); return () => clearTimeout(t); }, []); // a firewall may never answer
+  if (refused || status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE || (slow && status !== APILoadingStatus.LOADED)) {
+    return (
+      <div className="absolute inset-0 z-30 bg-slate-50/95 dark:bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center gap-3">
+        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          {refused ? 'Google refused this API key' : 'Google Maps could not load right now'}
+        </div>
+        <p className="text-xs text-slate-500 max-w-sm">
+          {refused
+            ? 'Maps JavaScript API and billing must be enabled for the key, and no website restriction may block this page. Enter another key with the API key button, save your project, and reload the page.'
+            : 'Check the internet connection. A company firewall can also block Google. If both are fine, check the API key.'}
+        </p>
+        {onSwitchToOffline && (
+          <button
+            type="button"
+            onClick={onSwitchToOffline}
+            className="h-8 px-3 bg-[var(--rnis-accent)] text-white text-xs font-medium rounded"
+          >
+            Switch to Offline Vector Map
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+};
 
 const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
   project,
   visibleSites,
   visibleCells,
+  allBands,
   kpiStatusByCell,
   paletteMode,
   radiusMode,
@@ -200,10 +248,8 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
   fitTrigger,
   onSelectCell,
   onSelectSite,
-  onSwitchToOffline,
 }) => {
   const map = useMap();
-  const status = useApiLoadingStatus();
   const polygonsRef = useRef<google.maps.Polygon[]>([]);
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
   const rulerLineRef = useRef<google.maps.Polyline | null>(null);
@@ -311,9 +357,6 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
     // Ring-mode RF sectors (same geodesic geometry & band order as KML and Canvas map)
     if (showSectors) {
       const siteRadii = computeAdaptiveSiteRadii(project.sites, radiusMode);
-      const allBands = [...new Set(visibleCells.map((c) => c.band))].sort(
-        (a, b) => bandApproxFreqMHz(a) - bandApproxFreqMHz(b)
-      );
 
       for (const c of visibleCells) {
         if (c.lat === null || c.lon === null) continue;
@@ -336,8 +379,8 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
           map,
         });
         poly.addListener('click', () => {
-          onSelectCellRef.current?.(c.cellKey);
-          onSelectSiteRef.current?.(c.siteKey);
+          // Selecting the cell also selects its site. A separate site selection would clear the cell again.
+          if (onSelectCellRef.current) onSelectCellRef.current(c.cellKey); else onSelectSiteRef.current?.(c.siteKey);
         });
         polygonsRef.current.push(poly);
       }
@@ -348,6 +391,7 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
       const cellLookup: Record<string, Cell> = {};
       for (const c of project.cells) cellLookup[c.cellKey] = c;
       for (const v of project.violations) {
+        if (polylinesRef.current.length >= 2000) break;
         if (v.cells.length < 2 || v.excepted) continue;
         const a = cellLookup[v.cells[0]];
         const b = cellLookup[v.cells[1]];
@@ -379,6 +423,7 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
     map,
     project,
     visibleCells,
+    allBands,
     kpiStatusByCell,
     paletteMode,
     radiusMode,
@@ -433,28 +478,6 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
     };
   }, [map, rulerMode]);
 
-  if (status === APILoadingStatus.FAILED || status === APILoadingStatus.AUTH_FAILURE) {
-    return (
-      <div className="absolute inset-0 z-30 bg-slate-50/95 dark:bg-slate-950/95 flex flex-col items-center justify-center p-6 text-center gap-3">
-        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-          Google Maps could not load right now
-        </div>
-        <p className="text-xs text-slate-500 max-w-sm">
-          Check your network connection, API key restrictions, or Maps JavaScript API quota, or switch to the built-in offline vector map.
-        </p>
-        {onSwitchToOffline && (
-          <button
-            type="button"
-            onClick={onSwitchToOffline}
-            className="h-8 px-3 bg-[var(--rnis-accent)] text-white text-xs font-medium rounded"
-          >
-            Switch to Offline Vector Map
-          </button>
-        )}
-      </div>
-    );
-  }
-
   return rulerLabel ? (
     <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 rounded px-3 py-1 text-xs font-mono tabular-nums shadow-sm">
       Ruler: {rulerLabel}
@@ -462,7 +485,25 @@ const GoogleOverlaysController: React.FC<InnerOverlaysProps> = ({
   ) : null;
 };
 
-export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
+/** An error inside Google's code must not take the whole tool down with unsaved work. */
+class MapBoundary extends React.Component<{ onSwitchToOffline?: () => void; children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="w-full h-full min-h-[260px] flex flex-col items-center justify-center p-6 text-center gap-3 text-xs">
+        <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">The Google map stopped with an error</div>
+        <p className="text-slate-500 max-w-sm">Your project is not affected. Use the offline map, or save the project and reload the page.</p>
+        {this.props.onSwitchToOffline && <button type="button" onClick={this.props.onSwitchToOffline} className="h-8 px-3 bg-[var(--rnis-accent)] text-white font-medium rounded">Switch to Offline Vector Map</button>}
+      </div>
+    );
+  }
+}
+
+export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = (props) => <MapBoundary onSwitchToOffline={props.onSwitchToOffline}><GoogleMapInner {...props} /></MapBoundary>;
+
+const GoogleMapInner: React.FC<GoogleSitesMapProps> = ({
   project,
   filters,
   selection,
@@ -481,7 +522,8 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
   onOpenSite360,
   onSwitchToOffline,
 }) => {
-  const apiKey = getMapsApiKey();
+  const apiKey = getMapsKey();
+  const [view, setView] = useState<Box | null>(null);
   const [openInfoSiteKey, setOpenInfoSiteKey] = useState<string | null>(null);
 
   const visibleSites = useMemo(() => {
@@ -568,6 +610,22 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
     return stats;
   }, [visibleCells, kpiStatusByCell, project.violations]);
 
+  const large = visibleSites.length > MAX_MAP_PINS || visibleCells.length > MAX_MAP_SECTORS;
+  const { pins, sectors, hiddenPins, hiddenSectors } = useMemo(() => {
+    if (!large) return { pins: visibleSites, sectors: visibleCells, hiddenPins: 0, hiddenSectors: 0 };
+    if (!view) return { pins: [], sectors: [], hiddenPins: 0, hiddenSectors: 0 }; // wait for the first view
+    const s = visibleSites.filter((x) => inBox(view, x.lat!, x.lon!)), c = visibleCells.filter((x) => inBox(view, x.lat!, x.lon!));
+    // Degraded sites and cells come first, so a limit never hides them behind healthy ones
+    const siteBad = (x: Site) => siteStats[x.siteKey]?.degraded ?? 0;
+    const cellBad = (x: Cell) => (['bad', 'critical'].includes(kpiStatusByCell[x.cellKey]) ? 1 : 0);
+    return {
+      pins: s.length > MAX_MAP_PINS ? [...s].sort((a, b) => siteBad(b) - siteBad(a)).slice(0, MAX_MAP_PINS) : s,
+      sectors: c.length > MAX_MAP_SECTORS ? [...c].sort((a, b) => cellBad(b) - cellBad(a)).slice(0, MAX_MAP_SECTORS) : c,
+      hiddenPins: Math.max(0, s.length - MAX_MAP_PINS), hiddenSectors: Math.max(0, c.length - MAX_MAP_SECTORS),
+    };
+  }, [large, view, visibleSites, visibleCells, siteStats, kpiStatusByCell]);
+
+  const allBands = useMemo(() => [...new Set(visibleCells.map((c) => c.band))].sort((a, b) => bandApproxFreqMHz(a) - bandApproxFreqMHz(b)), [visibleCells]);
   const paletteColors = useMemo(() => getPalette(paletteMode), [paletteMode]);
 
   const initialCenter = useMemo(() => {
@@ -583,7 +641,7 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
           Google Maps API key not configured
         </div>
         <p className="text-xs text-slate-500 max-w-sm">
-          Set <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code> in your environment to enable interactive Google Maps site locations, or continue with the offline vector map.
+          Enter your key with the Satellite button in Sites Map, or continue with the offline vector map.
         </p>
         {onSwitchToOffline && (
           <button
@@ -614,7 +672,7 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
           style={{ width: '100%', height: '100%' }}
         >
           {showSites &&
-            visibleSites.map((s) => {
+            pins.map((s) => {
               const st = siteStats[s.siteKey] || {
                 status: 'no_data',
                 cellCount: 0,
@@ -642,10 +700,12 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
               );
             })}
 
+          {large && <ViewWatcher onView={setView} />}
           <GoogleOverlaysController
             project={project}
             visibleSites={visibleSites}
-            visibleCells={visibleCells}
+            visibleCells={sectors}
+            allBands={allBands}
             kpiStatusByCell={kpiStatusByCell}
             paletteMode={paletteMode}
             radiusMode={radiusMode}
@@ -659,9 +719,14 @@ export const GoogleSitesMap: React.FC<GoogleSitesMapProps> = ({
             fitTrigger={fitTrigger}
             onSelectCell={onSelectCell}
             onSelectSite={onSelectSite}
-            onSwitchToOffline={onSwitchToOffline}
           />
         </GoogleMap>
+        <LoadProblem onSwitchToOffline={onSwitchToOffline} />
+        {(hiddenPins > 0 && showSites) || (hiddenSectors > 0 && showSectors) ? (
+          <div role="status" className="absolute top-3 right-14 z-10 px-2.5 py-1.5 rounded bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-[11px] shadow-sm">
+            Too many to draw here. {[hiddenPins > 0 && showSites ? `${hiddenPins.toLocaleString()} sites` : '', hiddenSectors > 0 && showSectors ? `${hiddenSectors.toLocaleString()} sectors` : ''].filter(Boolean).join(' and ')} hidden. Zoom in to see all.
+          </div>
+        ) : null}
       </APIProvider>
     </div>
   );
