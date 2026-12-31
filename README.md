@@ -2,17 +2,17 @@
 
 # RF Network Intelligence Studio (RNIS)
 
-**Current Reference Version: `v2.4.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
+**Current Reference Version: `v2.5.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.4.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.0)](./releases/RNIS-offline.html)
 
 *Single-file, zero-install desktop browser app · Works completely offline · Download and double-click to launch*
 
-<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) · [View Changelog](./CHANGELOG.md)</sub>
+<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html) · [Online map edition with Google satellite](./releases/RNIS-online-map.html) · [View Changelog](./CHANGELOG.md)</sub>
 
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.4.0-0071E3?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.5.0-0071E3?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-1D1D1F?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
@@ -57,6 +57,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 | Version | New features |
 | :--- | :--- |
+| **v2.5.0** | **Google satellite background** in Sites Map and Site 360, in a separate online map edition with your own API key. The offline file is unchanged and still contacts nobody. |
 | **v2.4.0** | **Optimization Framework:** 64 checkpoints for 2G, 3G, 4G and 5G with editable thresholds, own checkpoints and manual reviews. 36 new KPIs, including the first 2G set. 4 GSM rules. Checkpoints in Excel and CSV. |
 | **v2.3.0** | **SON planning:** 20 functions with approval queue, plan XML with real object addresses, and rollback XML. 2G cells in the site database import. |
 | **v2.2.0** | Full QA audit: rebuilt import, 70 rules, background worker with progress and cancel, large dumps. |
@@ -186,7 +187,7 @@ The pictures show the built-in demo network and the synthetic sample files in [`
 ![Change queue with the export buttons](./docs/screenshots/14-change-queue.png)
 
 ### Step 12: Look at the network on the map
-1. Open **Sites Map**. Choose sector size and palette, and switch areas and violations on or off.
+1. Open **Sites Map**. Choose sector size and palette, and switch areas and violations on or off. For satellite imagery see [Maps](#maps-google-maps--offline-vector-mode).
 2. Measure distances with **Ruler**, or load a **GeoJSON** boundary.
 
 ![Offline vector map with a problem area](./docs/screenshots/15-sites-map.png)
@@ -278,9 +279,26 @@ The XML holds only approved changes to objects that exist in your loaded dump, w
 
 ## Maps: Google Maps & Offline Vector Mode
 
-- **Online (Hosted Web App with API key):** Defaults to **Google Maps** (`Hybrid` imagery) showing KPI-colored site pins, clickable `InfoWindow` summaries, concentric RF sector rings, problem area hulls, violation lines, and a geodesic ruler.
-- **Offline (`file://`, no internet, or no key):** Automatically switches to the **Offline Vector Canvas** with identical RF sector geometry, pan/zoom, hit-testing, hulls, violation lines, ruler, and GeoJSON overlays.
-- The downloadable offline file contains no Google Maps code. The toggle appears only in the hosted web app with a key.
+| File | Map background | Internet |
+| :--- | :--- | :--- |
+| [`RNIS-offline.html`](./releases/RNIS-offline.html) | Plain background, sectors only | None. Every connection is blocked |
+| [`RNIS-online-map.html`](./releases/RNIS-online-map.html) | The same, plus Google satellite, hybrid, road and terrain | Google Maps only, and only after you switch it on |
+
+Both files have the same functions and open the same projects.
+
+### Switch on the satellite background
+1. In the [Google Cloud console](https://console.cloud.google.com/google/maps-apis) create a project with billing, enable **Maps JavaScript API**, and create an API key. Google may charge for map views.
+2. Protect the key: limit it to **Maps JavaScript API** and set a daily quota. Do not set a website restriction, because it does not work for a file opened from disk.
+3. Open `RNIS-online-map.html`, load your project, go to **Sites Map** and press **Satellite (Google)**.
+4. Enter the key. It stays in this browser tab, or on this computer if you tick **Remember on this computer**. It is never written into a project file or report.
+
+![Window for the Google Maps API key in the online map edition](./docs/screenshots/19-satellite-key.png)
+
+**What Google sees:** the area you view and your internet address. Site names, KPIs and parameters are not sent. Check that this is allowed for your network. **Offline Vector** switches Google off again.
+
+**Large networks:** above 400 sites or 3,000 sectors in view, degraded ones are drawn first, and a note tells you to zoom in.
+
+**No map?** Check the connection and firewall, then that the API and billing are enabled. Without a key you can always export a **KMZ** and open it in Google Earth Pro.
 
 ---
 
@@ -302,7 +320,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.4.0`** *(current)* | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
+| **`v2.5.0`** *(current)* | `v2` | 2026-12-31 | Online map edition with Google satellite background | [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html), [online map](./releases/RNIS-v2.5.0-online-map.html) |
+| `v2.4.0` | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
 | `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
 | `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
 | `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
@@ -315,7 +334,8 @@ See full details in **[CHANGELOG.md](./CHANGELOG.md)**.
 2. Update `RNIS_APP_VERSION` in `src/core/project.ts` (and `RNIS_SCHEMA_VERSION` only for breaking `.rnisproj` changes).
 3. Add a new section to `CHANGELOG.md` and update the version badge + download links in `README.md`.
 4. Run `npm run build:offline` — this automatically writes `dist/RNIS.html`, `releases/RNIS-v<version>.html`, and updates `releases/RNIS-offline.html`.
-5. Run `python3 tests/browser/screenshots.py` to refresh the pictures in this file (needs Playwright and Pillow).
+5. Run `npm run build:online-map` for the online map edition.
+6. Run `python3 tests/browser/screenshots.py` to refresh the pictures in this file (needs Playwright and Pillow).
 
 ---
 
@@ -339,29 +359,32 @@ npm run build:offline
 
 # Run offline verification check on an existing bundle
 npm run check:offline
+
+# Build the online map edition
+npm run build:online-map
 ```
 
 ---
 
 ## Optional Google Maps API Setup
 
-To enable live interactive **Google Maps** when hosting the web app:
-1. Copy `.env.example` to `.env`.
-2. Set `VITE_GOOGLE_MAPS_API_KEY="YOUR_API_KEY"`.
-3. Enable **Maps JavaScript API** on your Google Cloud project and restrict the key to your authorized HTTP referrers before production use ([API Key Restrictions Guide](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys)).
+For a hosted web version, users can type their own key as described in [Maps](#maps-google-maps--offline-vector-mode). To build a key into your own hosted version:
+1. Copy `.env.example` to `.env` and set `VITE_GOOGLE_MAPS_API_KEY="YOUR_API_KEY"`.
+2. Restrict the key to your website and to Maps JavaScript API ([key restrictions guide](https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys)). A built-in key is visible to everybody who can open the page.
 
-> If `VITE_GOOGLE_MAPS_API_KEY` is omitted, RNIS still runs fully and automatically uses the **Offline Vector Map**.
+The two files in `releases/` never contain a key, and the build stops if one is found.
 
 ---
 
 ## Simulations & Test Results
 
-Results for `v2.4.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
+Results for `v2.5.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
 
 | Suite | Result |
 | :--- | :--- |
 | Automated tests (`npm test`) | 199 of 199 passed |
 | Browser audit, opened from `file://` in Chromium | 148 of 148 passed |
+| Online map edition, with a stand-in for Google | 22 of 22 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
 
 ### Simulation 1: demo networks
@@ -442,13 +465,14 @@ Two site databases (Excel and CSV), a zip with a 4G and a 5G Nokia-format dump, 
 ```bash
 npm test
 npm run build:offline
+python3 tests/browser/online_map.py
 python3 tests/browser/audit.py    # needs Playwright and openpyxl
 ```
 
 ### Known limits
 
 - Nokia parameter and counter names still need a check against a real dump and KPI export. Start with those marked `C (VERIFY)`.
-- Firefox, Safari and the live Google Maps view have not been tested.
+- Firefox and Safari have not been tested. The online map edition was tested with a stand-in for Google, not with live imagery.
 - Rules `LTE-IDL-002` and `NR-TDD-002` are not built. Only Nokia RAML dumps are supported.
 - The plan XML has been tested only with the tool's own importer and synthetic dumps, not with NetAct. Validate it there before you activate anything.
 - 2G cells come from the site database only. 2G dump objects are not read.
@@ -458,12 +482,12 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2026-12-31, version `v2.4.0`.
+Status on 2026-12-31, version `v2.5.0`.
 
 | | Done | Started | Needs real files | Not started | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | **Planned features (1 to 14)** | 1 | 2 | 1 | 10 | 14 |
-| **Foundation work, not numbered** | 6 | 0 | 0 | 0 | 6 |
+| **Foundation work, not numbered** | 7 | 0 | 0 | 0 | 7 |
 
 **Next:** feature 1. The Nokia parameter names and KPI counters must be checked with a real dump and KPI export before results are used on a live network.
 
@@ -477,12 +501,13 @@ Status on 2026-12-31, version `v2.4.0`.
 | **2.3** | | 20 SON planning functions with approval queue, plan XML and rollback XML | ✅ Done | See [SON Planning](#son-planning) |
 | **2.4** | | Optimization Framework with editable checkpoints for 2G to 5G | ✅ Done | 64 checkpoints, 36 KPIs, see [Optimization Framework](#optimization-framework) |
 | | | Step-by-step guide with pictures | ✅ Done | Pictures are taken by a script |
-| **2.5** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| **2.5** | | Google satellite background in a separate online map edition | ✅ Done | Live imagery still to be confirmed with a real key |
+| **2.6** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | SON can already compare PCI, root sequence and area code with a saved baseline |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | Checkpoints cover KPIs and rules, not parameter targets |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
 | | 5 | Automatic tests on GitHub for each change | 🟡 Started | 199 unit and 148 browser checks are written, the GitHub workflow is missing |
-| **2.6** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| **2.7** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | SON reads handover statistics per relation, but KPI Analytics does not show them yet |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
 | | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | Checkpoints give a next step per topic, not per cell |
@@ -504,6 +529,6 @@ Status on 2026-12-31, version `v2.4.0`.
 
 <div align="center">
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.4.0`**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.0`**
 
 </div>

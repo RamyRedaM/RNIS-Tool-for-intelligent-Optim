@@ -45,4 +45,8 @@ with sync_playwright() as p:
     pg.keyboard.press('Tab'); pg.locator('aside button:has(svg.lucide-x)').last.click()
     nav(pg, 'Export Centre'); shot(pg, '17-export-centre')
     nav(pg, 'Settings'); pg.get_by_role('button', name='Rule Parameters').click(); shot(pg, '18-settings')
+    # Online map edition. The key window only: live Google imagery is not stored in this repository.
+    pg = b.new_page(viewport={'width': 1440, 'height': 900}); pg.goto(f'file://{ROOT}/releases/RNIS-online-map.html'); pg.wait_for_selector('aside nav')
+    pg.get_by_role('button', name='Load Faulty Demo').click(); idle(pg); pg.wait_for_timeout(1500); nav(pg, 'Sites Map'); pg.wait_for_timeout(700)
+    pg.get_by_role('button', name='Satellite (Google)').click(); shot(pg, '19-satellite-key')
     b.close()

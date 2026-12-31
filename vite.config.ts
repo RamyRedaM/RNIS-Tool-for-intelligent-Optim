@@ -14,7 +14,8 @@ export default defineConfig(() => {
         name: 'offline-without-google-maps',
         enforce: 'pre' as const,
         resolveId(source: string) {
-          return /\/GoogleSitesMap$/.test(source) ? path.resolve(__dirname, 'src/ui/components/GoogleSitesMap.offline.tsx') : null;
+          const m = /\/(GoogleSitesMap|MapsKeyPanel|mapsKey)$/.exec(source);
+          return m ? path.resolve(__dirname, `src/ui/components/${m[1]}.offline.ts${m[1] === 'mapsKey' ? '' : 'x'}`) : null;
         },
       },
       react(),

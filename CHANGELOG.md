@@ -9,6 +9,25 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.5.0] - 2026-12-31
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.5.0.html` · **Online Map Edition:** `releases/RNIS-v2.5.0-online-map.html`
+
+### Added
+- Online map edition with Google satellite, hybrid, road and terrain background. It starts offline, asks for your own API key, and may contact only Google.
+- The key stays in the browser tab, or on the computer if you choose so. It is never saved in a project, and the build stops if a key is found in a file.
+- Large networks draw the visible area only, degraded sites first.
+
+### Fixed
+- A click on a sector in the Google map selected the cell and cleared it again.
+- When Google could not be reached, the map stayed empty without a message.
+- An error in the Google map closed the whole tool.
+
+### Unchanged
+- The offline file still contains no Google code and blocks every connection.
+
+---
+
 ## [v2.4.0] - 2026-12-31
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.4.0.html`

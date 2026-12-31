@@ -4,7 +4,9 @@ import type { RnisConfig } from '../../config/defaults';
 import { buildSectorRingPolygon, computeAdaptiveSiteRadii, geoJsonLines, haversineMeters, robustBounds } from '../../geo/geodesy';
 import { bandApproxFreqMHz } from '../../model/bands';
 import { computeCellRingRadii, getPalette } from '../../export/kmlExporter';
-import { canUseGoogleMaps, GoogleSitesMap, type GoogleMapTypeId } from '../components/GoogleSitesMap';
+import { canUseGoogleMaps, googleMapsBuild, GoogleSitesMap, type GoogleMapTypeId } from '../components/GoogleSitesMap';
+import { getMapsKey, hasBuiltInKey, switchGoogle } from '../components/mapsKey';
+import { MapsKeyPanel } from '../components/MapsKeyPanel';
 import type { GeoJSONFeature, ProjectState } from '../../model/types';
 import type { AppFilters, SelectionState } from '../types';
 
@@ -52,6 +54,9 @@ export const MapView: React.FC<MapViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [baseMap, setBaseMap] = useState<'google' | 'offline'>(() => (canUseGoogleMaps() ? 'google' : 'offline'));
+  const [askKey, setAskKey] = useState(false);
+  const openGoogle = () => { if (!getMapsKey()) { setAskKey(true); return; } switchGoogle(true); setAskKey(false); setBaseMap('google'); };
+  const openOffline = () => { if (!hasBuiltInKey()) switchGoogle(false); setAskKey(false); setBaseMap('offline'); };
   const [mapType, setMapType] = useState<GoogleMapTypeId>('hybrid');
   const [showSites, setShowSites] = useState(true);
   const [showSectors, setShowSectors] = useState(true);
@@ -336,21 +341,23 @@ export const MapView: React.FC<MapViewProps> = ({
     <div className="flex flex-col h-full">
       <div className="px-4 py-2 border-b border-black/[0.08] dark:border-white/[0.1] bg-[#fbfbfd] dark:bg-[#161617] flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          {canUseGoogleMaps() && <div className="inline-flex p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08]" role="group" aria-label="Base map engine">
+          {googleMapsBuild && <div className="inline-flex p-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08]" role="group" aria-label="Base map engine">
             <button
               type="button"
-              onClick={() => setBaseMap('google')}
+              aria-pressed={baseMap === 'google'}
+              onClick={openGoogle}
               className={`h-6.5 px-3 rounded-full flex items-center gap-1.5 font-medium transition-all cursor-pointer ${
                 baseMap === 'google'
                   ? 'bg-white dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
                   : 'text-[#6e6e73] dark:text-[#a1a1a6] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7]'
               }`}
             >
-              <Globe className="w-3 h-3" /> Google Maps
+              <Globe className="w-3 h-3" /> Satellite (Google)
             </button>
             <button
               type="button"
-              onClick={() => setBaseMap('offline')}
+              aria-pressed={baseMap === 'offline'}
+              onClick={openOffline}
               className={`h-6.5 px-3 rounded-full flex items-center gap-1.5 font-medium transition-all cursor-pointer ${
                 baseMap === 'offline'
                   ? 'bg-white dark:bg-[#2c2c2e] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
@@ -380,6 +387,7 @@ export const MapView: React.FC<MapViewProps> = ({
               <label className="flex items-center gap-1">
                 <input type="checkbox" checked={showSectors} onChange={e => setShowSectors(e.target.checked)} /> Sectors
               </label>
+              {!hasBuiltInKey() && <button type="button" onClick={() => setAskKey(true)} className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded">API key</button>}
             </>
           )}
 
@@ -426,6 +434,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
       {baseMap === 'google' ? (
         <div className="relative flex-1 min-h-[420px]">
+          {askKey && <MapsKeyPanel onReady={openGoogle} onCancel={() => { setAskKey(false); if (!getMapsKey()) openOffline(); }} />}
           <GoogleSitesMap
             project={project}
             filters={filters}
@@ -442,7 +451,7 @@ export const MapView: React.FC<MapViewProps> = ({
             onSelectSite={onSelectSite}
             onSelectCell={onSelectCell}
             onOpenSite360={onOpenSite360}
-            onSwitchToOffline={() => setBaseMap('offline')}
+            onSwitchToOffline={openOffline}
           />
 
           <div className="absolute bottom-9 left-3 z-10 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs shadow-sm">
@@ -459,6 +468,7 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
       ) : (
         <div className="relative flex-1 min-h-[380px]">
+          {askKey && <MapsKeyPanel onReady={openGoogle} onCancel={() => setAskKey(false)} />}
           <canvas
             ref={canvasRef}
             data-testid="rnis-map-canvas"
@@ -499,6 +509,7 @@ export const MapView: React.FC<MapViewProps> = ({
           <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs">
             <div className="font-semibold text-slate-800 dark:text-slate-200">Offline Vector Map ({visibleCells.length} cells)</div>
             <div className="text-slate-500">Low bands outside, high bands inside. Symbols only, not RF coverage.</div>
+            {!googleMapsBuild && <div className="text-slate-500">For satellite imagery, use the online map edition of this tool, or export a KMZ for Google Earth.</div>}
             {outside > 0 && <div className="text-amber-600">{outside} cell(s) lie far away from the network. Check their coordinates.</div>}
             <MapLegend palette={paletteMode} kpiName={config.kpiCatalog.find(k => k.id === filters.kpiId)?.name ?? 'KPI'} />
             {project.problemAreas.filter(p => p.spatialClass === 'Area').slice(0, 2).map(pa => (
