@@ -102,6 +102,7 @@ export default function App() {
   const [pendingEncryptedBytes, setPendingEncryptedBytes] = useState<{ bytes: Uint8Array; fileName: string } | null>(null);
   const [decryptPassword, setDecryptPassword] = useState('');
   const [decryptError, setDecryptError] = useState<string | null>(null);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const openFileRef = useRef<HTMLInputElement | null>(null);
@@ -140,6 +141,13 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Listen for Google Maps Platform quota/auth failure signals
+  useEffect(() => {
+    const handleQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
   }, []);
 
   // Check IndexedDB autosave on mount for crash recovery
@@ -425,6 +433,23 @@ export default function App() {
         onChange={handleOpenProjectFile}
       />
 
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
       <TopBar
         projectName={project.name}
         isDirty={project.isDirty}
@@ -534,8 +559,10 @@ export default function App() {
               project={project}
               filters={filters}
               selection={selection}
+              onSelectSite={handleSelectSite}
               onSelectCell={handleSelectCell}
               onSelectArea={handleSelectArea}
+              onOpenSite360={(sk) => { handleSelectSite(sk); setActiveView('site360'); }}
               onLoadGeoJson={handleLoadGeoJson}
             />
           )}
@@ -543,8 +570,10 @@ export default function App() {
             <Site360View
               project={project}
               selection={selection}
+              kpiId={filters.kpiId}
               onSelectSite={handleSelectSite}
               onSelectCell={handleSelectCell}
+              onOpenSitesMap={(sk) => { handleSelectSite(sk); setActiveView('map'); }}
             />
           )}
           {activeView === 'export' && (

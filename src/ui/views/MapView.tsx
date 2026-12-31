@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, RotateCcw, Upload } from 'lucide-react';
+import { ZoomIn, ZoomOut, RotateCcw, Upload, Globe, Layers, Maximize2 } from 'lucide-react';
 import { buildSectorRingPolygon, computeAdaptiveSiteRadii, haversineMeters } from '../../geo/geodesy';
 import { bandApproxFreqMHz } from '../../model/bands';
 import { computeCellRingRadii, getPalette } from '../../export/kmlExporter';
+import { canUseGoogleMaps, GoogleSitesMap, type GoogleMapTypeId } from '../components/GoogleSitesMap';
 import type { GeoJSONFeature, ProjectState } from '../../model/types';
 import type { AppFilters, SelectionState } from '../types';
 
@@ -10,19 +11,34 @@ interface MapViewProps {
   project: ProjectState;
   filters: AppFilters;
   selection: SelectionState;
+  onSelectSite?: (siteKey: string) => void;
   onSelectCell: (cellKey: string) => void;
   onSelectArea: (areaId: string) => void;
+  onOpenSite360?: (siteKey: string) => void;
   onLoadGeoJson: (name: string, features: GeoJSONFeature[]) => void;
 }
 
 /**
- * Offline HTML5 Canvas Map (Section 16.6):
- * - Zero online tiles!
- * - Same ring geometry & palette as KML/KMZ export.
- * - Pan, zoom, click to inspect cell/Site 360, rule violation lines, problem area hulls, distance ruler, offline GeoJSON boundary overlay.
+ * Sites Map View:
+ * - Interactive Google Maps base layer (site pins, InfoWindow, RF sector rings, hulls, violations, ruler) when online with API key.
+ * - Built-in Offline Vector HTML5 Canvas fallback (zero external tiles) with identical ring geometry & palette as KML/KMZ export.
  */
-export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, onSelectCell, onSelectArea, onLoadGeoJson }) => {
+export const MapView: React.FC<MapViewProps> = ({
+  project,
+  filters,
+  selection,
+  onSelectSite,
+  onSelectCell,
+  onSelectArea,
+  onOpenSite360,
+  onLoadGeoJson,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [baseMap, setBaseMap] = useState<'google' | 'offline'>(() => (canUseGoogleMaps() ? 'google' : 'offline'));
+  const [mapType, setMapType] = useState<GoogleMapTypeId>('hybrid');
+  const [showSites, setShowSites] = useState(true);
+  const [showSectors, setShowSectors] = useState(true);
+  const [fitTrigger, setFitTrigger] = useState(0);
   const [paletteMode, setPaletteMode] = useState<'traffic' | 'colorblind'>('traffic');
   const [radiusMode, setRadiusMode] = useState<'adaptive' | 'urban' | 'suburban'>('adaptive');
   const [showAreas, setShowAreas] = useState(true);
@@ -46,6 +62,11 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
   const visibleCells = useMemo(
     () => project.cells.filter(c => c.lat !== null && c.lon !== null && Math.abs(c.lat) <= 90 && Math.abs(c.lon) <= 180 && (filters.tech === 'ALL' || c.tech === filters.tech)),
     [project.cells, filters.tech]
+  );
+
+  const visibleSiteCount = useMemo(
+    () => project.sites.filter(s => s.lat !== null && s.lon !== null && Math.abs(s.lat) <= 90 && Math.abs(s.lon) <= 180).length,
+    [project.sites]
   );
 
   // Exclude obvious swapped-coord outliers from auto-fit bounds so UAE map doesn't zoom out to whole globe
@@ -96,6 +117,7 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
   };
 
   useEffect(() => {
+    if (baseMap !== 'offline') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -235,7 +257,7 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
       ctx.font = 'bold 11px ui-monospace, monospace';
       ctx.fillText(`${(d / 1000).toFixed(2)} km`, (p1.x + p2.x) / 2 + 6, (p1.y + p2.y) / 2 - 6);
     }
-  }, [project, visibleCells, bounds, paletteMode, radiusMode, showAreas, showVios, pan, zoom, kpiMap, selection, rulerPts, isDarkTheme]);
+  }, [baseMap, project, visibleCells, bounds, paletteMode, radiusMode, showAreas, showVios, pan, zoom, kpiMap, selection, rulerPts, isDarkTheme]);
 
   const handleGeoJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -252,6 +274,53 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
     <div className="flex flex-col h-full">
       <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded border border-slate-200 dark:border-slate-700 overflow-hidden" role="group" aria-label="Base map engine">
+            <button
+              type="button"
+              onClick={() => setBaseMap('google')}
+              className={`h-7 px-2.5 flex items-center gap-1 font-medium transition-colors ${
+                baseMap === 'google'
+                  ? 'bg-[var(--rnis-accent)] text-white'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Globe className="w-3 h-3" /> Google Maps
+            </button>
+            <button
+              type="button"
+              onClick={() => setBaseMap('offline')}
+              className={`h-7 px-2.5 flex items-center gap-1 font-medium border-l border-slate-200 dark:border-slate-700 transition-colors ${
+                baseMap === 'offline'
+                  ? 'bg-[var(--rnis-accent)] text-white'
+                  : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Layers className="w-3 h-3" /> Offline Vector
+            </button>
+          </div>
+
+          {baseMap === 'google' && (
+            <>
+              <select
+                aria-label="Google Maps style"
+                value={mapType}
+                onChange={e => setMapType(e.target.value as GoogleMapTypeId)}
+                className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800"
+              >
+                <option value="hybrid">Hybrid</option>
+                <option value="roadmap">Roadmap</option>
+                <option value="satellite">Satellite</option>
+                <option value="terrain">Terrain</option>
+              </select>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={showSites} onChange={e => setShowSites(e.target.checked)} /> Site Pins
+              </label>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={showSectors} onChange={e => setShowSectors(e.target.checked)} /> Sectors
+              </label>
+            </>
+          )}
+
           <select aria-label="Radius mode" value={radiusMode} onChange={e => setRadiusMode(e.target.value as 'adaptive' | 'urban' | 'suburban')} className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded bg-slate-50 dark:bg-slate-800">
             <option value="adaptive">Adaptive radius</option><option value="urban">Urban (400m)</option><option value="suburban">Suburban (800m)</option>
           </select>
@@ -260,7 +329,11 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
           </select>
           <label className="flex items-center gap-1"><input type="checkbox" checked={showAreas} onChange={e => setShowAreas(e.target.checked)} /> Areas</label>
           <label className="flex items-center gap-1"><input type="checkbox" checked={showVios} onChange={e => setShowVios(e.target.checked)} /> Violations</label>
-          <button onClick={() => { setRulerMode(!rulerMode); setRulerPts([]); }} className={`h-7 px-2 border rounded ${rulerMode ? 'border-[var(--rnis-accent)] text-[var(--rnis-accent)] font-medium' : 'border-slate-200 dark:border-slate-700'}`}>
+          <button
+            type="button"
+            onClick={() => { setRulerMode(!rulerMode); setRulerPts([]); }}
+            className={`h-7 px-2 border rounded ${rulerMode ? 'border-[var(--rnis-accent)] text-[var(--rnis-accent)] font-medium' : 'border-slate-200 dark:border-slate-700'}`}
+          >
             {rulerMode ? 'Ruler ON' : 'Ruler'}
           </button>
           <label className="h-7 px-2 border border-slate-200 dark:border-slate-700 rounded flex items-center gap-1 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -268,65 +341,115 @@ export const MapView: React.FC<MapViewProps> = ({ project, filters, selection, o
             <input type="file" accept=".geojson,.json" className="hidden" onChange={handleGeoJsonFile} />
           </label>
         </div>
+
         <div className="flex items-center gap-1">
-          <button aria-label="Zoom in" onClick={() => setZoom(z => Math.min(8, z * 1.3))} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><ZoomIn className="w-3.5 h-3.5" /></button>
-          <button aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.5, z / 1.3))} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><ZoomOut className="w-3.5 h-3.5" /></button>
-          <button aria-label="Reset view" onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1); }} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><RotateCcw className="w-3.5 h-3.5" /></button>
-        </div>
-      </div>
-
-      <div className="relative flex-1 min-h-[380px]">
-        <canvas
-          ref={canvasRef}
-          data-testid="rnis-map-canvas"
-          className={`w-full h-full block ${rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
-          onWheel={(e) => {
-            e.preventDefault();
-            setZoom(z => Math.max(0.5, Math.min(10, z * (e.deltaY < 0 ? 1.15 : 0.87))));
-          }}
-          onMouseDown={(e) => {
-            dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y, moved: false };
-          }}
-          onMouseMove={(e) => {
-            if (!dragRef.current.active || rulerMode) return;
-            const dx = e.clientX - dragRef.current.sx;
-            const dy = e.clientY - dragRef.current.sy;
-            if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
-            setPan({ x: dragRef.current.px + dx, y: dragRef.current.py + dy });
-          }}
-          onMouseUp={(e) => {
-            const moved = dragRef.current.moved;
-            dragRef.current.active = false;
-            if (moved) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            const mx = e.clientX - rect.left;
-            const my = e.clientY - rect.top;
-            if (rulerMode) {
-              const geo = unprojectPt(mx, my, rect.width, rect.height);
-              setRulerPts(prev => prev.length >= 2 ? [geo] : [...prev, geo]);
-              return;
-            }
-            // Hit test nearest cell ring
-            let best: { cellKey: string; dist: number } | null = null;
-            for (const t of hitTargetsRef.current) {
-              const d = Math.hypot(t.x - mx, t.y - my);
-              if (d <= 16 && (!best || d < best.dist)) best = { cellKey: t.cellKey, dist: d };
-            }
-            if (best) onSelectCell(best.cellKey);
-          }}
-        />
-
-        {/* Quick area chips bottom-left */}
-        <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs">
-          <div className="font-semibold text-slate-800 dark:text-slate-200">Offline Vector Map ({visibleCells.length} cells)</div>
-          <div className="text-slate-500">Ring mode: low band outside, high inside. Symbols only, not RF coverage.</div>
-          {project.problemAreas.filter(p => p.spatialClass === 'Area').slice(0, 2).map(pa => (
-            <button key={pa.id} onClick={() => onSelectArea(pa.id)} className="block text-left text-red-600 dark:text-red-400 underline">
-              Select {pa.title}
+          {baseMap === 'google' ? (
+            <button
+              type="button"
+              onClick={() => setFitTrigger(n => n + 1)}
+              className="h-7 px-2.5 border border-slate-200 dark:border-slate-700 rounded flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+              title="Fit all sites in view"
+            >
+              <Maximize2 className="w-3 h-3" /> Fit All Sites
             </button>
-          ))}
+          ) : (
+            <>
+              <button type="button" aria-label="Zoom in" onClick={() => setZoom(z => Math.min(8, z * 1.3))} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><ZoomIn className="w-3.5 h-3.5" /></button>
+              <button type="button" aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.5, z / 1.3))} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><ZoomOut className="w-3.5 h-3.5" /></button>
+              <button type="button" aria-label="Reset view" onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1); }} className="h-7 w-7 border border-slate-200 dark:border-slate-700 rounded flex items-center justify-center"><RotateCcw className="w-3.5 h-3.5" /></button>
+            </>
+          )}
         </div>
       </div>
+
+      {baseMap === 'google' ? (
+        <div className="relative flex-1 min-h-[420px]">
+          <GoogleSitesMap
+            project={project}
+            filters={filters}
+            selection={selection}
+            paletteMode={paletteMode}
+            radiusMode={radiusMode}
+            mapType={mapType}
+            showSites={showSites}
+            showSectors={showSectors}
+            showAreas={showAreas}
+            showVios={showVios}
+            rulerMode={rulerMode}
+            fitTrigger={fitTrigger}
+            onSelectSite={onSelectSite}
+            onSelectCell={onSelectCell}
+            onOpenSite360={onOpenSite360}
+            onSwitchToOffline={() => setBaseMap('offline')}
+          />
+
+          <div className="absolute bottom-9 left-3 z-10 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs shadow-sm">
+            <div className="font-semibold text-slate-800 dark:text-slate-200">
+              Google Maps ({visibleSiteCount} sites · {visibleCells.length} cells)
+            </div>
+            <div className="text-slate-500">Click any site pin for summary &amp; Site 360. Ring symbols are schematic, not RF coverage.</div>
+            {project.problemAreas.filter(p => p.spatialClass === 'Area').slice(0, 2).map(pa => (
+              <button type="button" key={pa.id} onClick={() => onSelectArea(pa.id)} className="block text-left text-red-600 dark:text-red-400 underline">
+                Select {pa.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="relative flex-1 min-h-[380px]">
+          <canvas
+            ref={canvasRef}
+            data-testid="rnis-map-canvas"
+            className={`w-full h-full block ${rulerMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+            onWheel={(e) => {
+              e.preventDefault();
+              setZoom(z => Math.max(0.5, Math.min(10, z * (e.deltaY < 0 ? 1.15 : 0.87))));
+            }}
+            onMouseDown={(e) => {
+              dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y, moved: false };
+            }}
+            onMouseMove={(e) => {
+              if (!dragRef.current.active || rulerMode) return;
+              const dx = e.clientX - dragRef.current.sx;
+              const dy = e.clientY - dragRef.current.sy;
+              if (Math.hypot(dx, dy) > 4) dragRef.current.moved = true;
+              setPan({ x: dragRef.current.px + dx, y: dragRef.current.py + dy });
+            }}
+            onMouseUp={(e) => {
+              const moved = dragRef.current.moved;
+              dragRef.current.active = false;
+              if (moved) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const mx = e.clientX - rect.left;
+              const my = e.clientY - rect.top;
+              if (rulerMode) {
+                const geo = unprojectPt(mx, my, rect.width, rect.height);
+                setRulerPts(prev => prev.length >= 2 ? [geo] : [...prev, geo]);
+                return;
+              }
+              // Hit test nearest cell ring
+              let best: { cellKey: string; dist: number } | null = null;
+              for (const t of hitTargetsRef.current) {
+                const d = Math.hypot(t.x - mx, t.y - my);
+                if (d <= 16 && (!best || d < best.dist)) best = { cellKey: t.cellKey, dist: d };
+              }
+              if (best) onSelectCell(best.cellKey);
+            }}
+          />
+
+          {/* Quick area chips bottom-left */}
+          <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs">
+            <div className="font-semibold text-slate-800 dark:text-slate-200">Offline Vector Map ({visibleCells.length} cells)</div>
+            <div className="text-slate-500">Ring mode: low band outside, high inside. Symbols only, not RF coverage.</div>
+            {project.problemAreas.filter(p => p.spatialClass === 'Area').slice(0, 2).map(pa => (
+              <button type="button" key={pa.id} onClick={() => onSelectArea(pa.id)} className="block text-left text-red-600 dark:text-red-400 underline">
+                Select {pa.title}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
+

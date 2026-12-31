@@ -29,7 +29,7 @@ const NAV_GROUPS: { label: string; items: { id: ViewId; label: string; icon: Rea
       { id: 'kpi', label: 'KPI Analytics', icon: BarChart3 },
       { id: 'areas', label: 'Problem Areas', icon: AlertTriangle },
       { id: 'rules', label: 'Rule Audit', icon: ShieldCheck },
-      { id: 'map', label: 'Map', icon: MapIcon },
+      { id: 'map', label: 'Sites Map', icon: MapIcon },
       { id: 'site360', label: 'Site 360', icon: Compass },
     ],
   },
