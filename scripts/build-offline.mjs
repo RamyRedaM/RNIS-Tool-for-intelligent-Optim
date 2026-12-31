@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { checkOfflineFile } from './checkOffline.mjs';
 
 const rootDir = process.cwd();
@@ -10,11 +11,15 @@ const outPath = path.join(distDir, 'RNIS.html');
 
 console.log('[RNIS offline build] Running Vite production build...');
 const viteBin = path.join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js');
-execFileSync(process.execPath, [viteBin, 'build'], { stdio: 'inherit', cwd: rootDir });
+// NODE_ENV is set here because an inherited "development" would ship the slow React development build
+execFileSync(process.execPath, [viteBin, 'build', '--mode', 'production'], { stdio: 'inherit', cwd: rootDir, env: { ...process.env, NODE_ENV: 'production', RNIS_OFFLINE: '1' } });
 
 if (!fs.existsSync(indexPath)) {
   throw new Error(`Expected ${indexPath} after vite build`);
 }
+
+const chunks = fs.readdirSync(path.join(distDir, 'assets')).filter((f) => f.endsWith('.js'));
+if (chunks.length !== 1) throw new Error(`Expected one script chunk, found ${chunks.join(', ')}. Extra chunks cannot load from file://`);
 
 let html = fs.readFileSync(indexPath, 'utf8');
 
@@ -54,6 +59,12 @@ html = html.replace(/<script\b[^>]*type=["']module["'][^>]*src=["']([^"']+)["'][
 // Remove any leftover Vite favicon/modulepreload links pointing to relative dist files
 html = html.replace(/<link\b[^>]*rel=["']modulepreload["'][^>]*\/?>/gi, '');
 
+// Content security policy: only the script inlined above may run, and no network connection is possible
+const hashes = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => `'sha256-${createHash('sha256').update(m[1], 'utf8').digest('base64')}'`);
+const csp = `default-src 'none'; script-src ${hashes.join(' ')} blob:; worker-src blob: data:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'`;
+html = html.replace(/<meta charset="UTF-8"\s*\/?>/i, (m) => `${m}\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`);
+if (!html.includes('Content-Security-Policy')) throw new Error('Could not insert the content security policy');
+
 fs.writeFileSync(outPath, html, 'utf8');
 const stats = fs.statSync(outPath);
 console.log(`[RNIS offline build] Wrote ${outPath} (${(stats.size / 1024).toFixed(1)} KB)`);
@@ -65,7 +76,7 @@ if (!ok) {
 
 // Publish downloadable offline HTML copies under releases/ (not gitignored) for GitHub README links
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '2.1.0';
+const version = pkg.version;
 const releasesDir = path.join(rootDir, 'releases');
 fs.mkdirSync(releasesDir, { recursive: true });
 const versionedPath = path.join(releasesDir, `RNIS-v${version}.html`);

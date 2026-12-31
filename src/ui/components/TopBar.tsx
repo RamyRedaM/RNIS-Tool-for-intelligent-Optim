@@ -12,6 +12,11 @@ interface TopBarProps {
   onFiltersChange: (next: AppFilters) => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onRename: (name: string) => void;
+  periodDays: number;
+  onPeriodChange: (days: number) => void;
+  onRecalculate: () => void;
+  onSearchSubmit: () => void;
   onSaveProject: () => void;
   onOpenProject: () => void;
   onNavigate: (view: ViewId) => void;
@@ -20,6 +25,7 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   projectName, isDirty, resultsStale, filters, onFiltersChange,
+  onRename, periodDays, onPeriodChange, onRecalculate, onSearchSubmit,
   theme, onToggleTheme, onSaveProject, onOpenProject, onNavigate, searchRef,
 }) => {
   return (
@@ -35,14 +41,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           v{RNIS_APP_VERSION}
         </span>
         <span className="text-black/15 dark:text-white/20" aria-hidden="true">/</span>
-        <span className="text-[13px] font-normal text-[#515154] dark:text-[#a1a1a6] truncate max-w-[220px]" title={projectName}>
-          {projectName}
-        </span>
+        <input
+          aria-label="Project name"
+          title="Project name (click to edit)"
+          value={projectName}
+          onChange={(e) => onRename(e.target.value)}
+          className="w-[190px] min-w-[70px] text-[13px] bg-transparent text-[#515154] dark:text-[#a1a1a6] truncate rounded px-1 border border-transparent hover:border-black/[0.1] focus:border-[var(--rnis-accent)]"
+        />
         {isDirty && <span className="text-[11px] font-medium text-[#b25000] dark:text-[#ff9f0a] whitespace-nowrap shrink-0">Unsaved</span>}
-        {resultsStale && <span className="text-[11px] font-medium text-[#b25000] dark:text-[#ff9f0a] whitespace-nowrap shrink-0">· Stale</span>}
+        {resultsStale && (
+          <button onClick={onRecalculate} title="Data or settings changed after the last calculation" className="h-7 px-3 text-[11px] font-medium rounded-full bg-[#b25000] text-white whitespace-nowrap shrink-0 cursor-pointer">Recalculate</button>
+        )}
       </div>
 
-      <div className="flex items-center gap-2 min-w-0 flex-1 max-w-md">
+      <div className="flex items-center gap-2 min-w-0 flex-1 max-w-xl">
         <div className="relative flex-1 min-w-[150px]">
           <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <label htmlFor="global-search" className="sr-only">Global search</label>
@@ -52,6 +64,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="search"
             value={filters.search}
             onChange={(e) => onFiltersChange({ ...filters, search: e.target.value })}
+            onKeyDown={(e) => { if (e.key === 'Enter') onSearchSubmit(); }}
             placeholder="Search site, cell, MRBTS, PCI (Ctrl+K)"
             className="w-full h-8 pl-8.5 pr-3 text-[12px] bg-black/[0.045] dark:bg-white/[0.08] border border-transparent focus:border-[var(--rnis-accent)] focus:bg-white dark:focus:bg-[#1d1d1f] rounded-full text-[#1d1d1f] dark:text-[#f5f5f7] placeholder:text-[#86868b] transition-colors"
           />
@@ -68,6 +81,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <option value="3G">3G</option>
           <option value="4G">4G LTE</option>
           <option value="5G">5G NR</option>
+        </select>
+        <select
+          aria-label="KPI period"
+          value={periodDays}
+          onChange={(e) => onPeriodChange(Number(e.target.value))}
+          className="h-8 px-3 text-[12px] font-medium bg-black/[0.045] dark:bg-white/[0.08] border border-transparent rounded-full shrink-0 cursor-pointer"
+        >
+          {[...new Set([0, 1, 3, 7, 14, 30, periodDays])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d === 0 ? 'All days' : d === 1 ? 'Last day' : `Last ${d} days`}</option>)}
         </select>
       </div>
 

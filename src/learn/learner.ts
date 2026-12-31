@@ -195,6 +195,9 @@ function scoreValues(profile: ColumnProfile, field: string, bounds: { latMin: nu
       if (min !== null && max !== null && min >= -180 && max <= 180) return hasDms ? 0.8 : 0.55;
       return 0.05;
     }
+    case 'plannedRadiusKm':
+    case 'taP95Km':
+      return numericShare >= 0.7 && min !== null && min >= 0 ? 0.7 : 0;
     case 'azimuthDeg': {
       if (numericShare < 0.7) return sampleValues.some(v => /^omni$/i.test(v)) ? 0.8 : 0;
       if (min !== null && max !== null && min >= -1 && max <= 360) {
@@ -311,7 +314,7 @@ export function learnSchema(
     }
   }
 
-  const fields = Object.keys(synonyms);
+  const fields = Object.keys(synonyms).filter(f => f !== 'time'); // time belongs to KPI files
   const profiles = headers.map((h, i) => profileColumn(i, h, rows));
 
   // Build candidate score matrix
@@ -334,7 +337,9 @@ export function learnSchema(
         const nextNorm = normalizeHeader(headers[colIdx + 1]);
         if (f === 'lat' && /lon|lng|long|x coord|easting/.test(nextNorm)) cScore = 0.95;
       }
-      const total = Number((0.4 * hScore + 0.45 * vScore + 0.15 * cScore).toFixed(3));
+      let total = Number((0.4 * hScore + 0.45 * vScore + 0.15 * cScore).toFixed(3));
+      // A header that is a known name for the field wins, as long as the values do not contradict it
+      if (hScore >= 1 && vScore > 0.1) total = Math.max(total, Number((0.9 + 0.08 * vScore).toFixed(3)));
       if (total >= 0.35 || hScore >= 0.7) {
         cands.push({
           field: f,
@@ -361,6 +366,16 @@ export function learnSchema(
   const usedFields = new Set<string>();
   const assigned = new Map<number, MappingCandidate>();
 
+  // A saved template decides first, matched on normalised header names, and its fields are then taken
+  const fromTemplate = new Map<number, string>();
+  if (matchedTemplate) {
+    const tmpl = new Map(Object.entries(matchedTemplate.mapping).map(([h, f]) => [normalizeHeader(h), f]));
+    headers.forEach((h, i) => {
+      const f = tmpl.get(normalizeHeader(h));
+      if (f && !usedFields.has(f)) { fromTemplate.set(i, f); usedCols.add(i); usedFields.add(f); }
+    });
+  }
+
   for (const pair of allPairs) {
     if (pair.cand.score < 0.6) break;
     if (usedCols.has(pair.colIdx) || usedFields.has(pair.cand.field)) continue;
@@ -373,16 +388,15 @@ export function learnSchema(
     const p = profiles[i];
     const cands = matrix[i];
 
-    // Exact template override
-    if (templateMatchType === 'exact' && matchedTemplate && matchedTemplate.mapping[h]) {
-      const f = matchedTemplate.mapping[h];
+    if (matchedTemplate && fromTemplate.has(i)) {
+      const f = fromTemplate.get(i)!;
       return {
         columnIndex: i,
         header: h,
         mappedField: f,
         confidence: 1.0,
-        status: 'accepted',
-        reason: `Applied saved template "${matchedTemplate.name}" (exact header match).`,
+        status: templateMatchType === 'exact' ? 'accepted' : 'suggested',
+        reason: `Applied saved template "${matchedTemplate.name}" (${templateMatchType} header match).`,
         candidates: cands.slice(0, 5),
         profile: p,
       };

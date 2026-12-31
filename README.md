@@ -2,22 +2,22 @@
 
 # RF Network Intelligence Studio (RNIS)
 
-**Current Reference Version: `v2.1.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
+**Current Reference Version: `v2.2.0`** · **Project Schema: `v2`** · **Release Date: December 31, 2026**
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.1.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.2.0)](./releases/RNIS-offline.html)
 
 *Single-file, zero-install desktop browser app · Works completely offline · Download and double-click to launch*
 
-<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) · [View Changelog](./CHANGELOG.md)</sub>
+<sub>Also archived as versioned snapshot: [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) · [View Changelog](./CHANGELOG.md)</sub>
 
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.1.0-0071E3?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.2.0-0071E3?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-1D1D1F?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
 ![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-515154?style=flat-square)
-![Tests](https://img.shields.io/badge/Self--Tests-26%2F26%20%7C%2011%2F11%20Pass-248A3D?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-139%20%2B%20102%20browser-248A3D?style=flat-square)
 
 </div>
 
@@ -52,7 +52,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 ### Option A — Run the Offline HTML File (Recommended for Optimizers)
 1. Click **[Download Offline HTML Tool (`RNIS-offline.html`)](./releases/RNIS-offline.html)** at the top of this page (on GitHub, click **Download raw file**).
 2. Double-click the downloaded `.html` file to open it in **Chrome**, **Edge**, **Safari**, or **Firefox**.
-3. Click **Load Faulty Demo** to explore a complete 48-site / 720-cell multi-RAT network immediately, or click **Import Files** to load your own data.
+3. Click **Load Faulty Demo** to explore a 48-site, 721-cell multi-RAT network immediately, or click **Import Files** to load your own data.
 
 > **Offline Note:** When launched from `file://` or without an internet connection, RNIS automatically switches to the built-in **Offline Vector Map** with zero external network calls. All analytics, parsing, auditing, and KML/XLSX exports work 100% offline.
 
@@ -132,7 +132,8 @@ Open `http://localhost:3000` in your browser.
 - Use the top-right **Save** / **Open** buttons anytime to archive or resume a `.rnisproj` workspace.
 
 ### 9. Customize Thresholds & Run Self-Tests
-- Open **Settings** to tune rule thresholds, KPI catalogs, and spatial clustering parameters.
+- Open **Settings** to change thresholds, KPI definitions, band tables, the Nokia parameter dictionary and the time zone. Then press **Recalculate** in the top bar.
+- To use vendor counters, set `vendorBinding` in the KPI catalog, for example `num=COUNTER_A; den=COUNTER_B`.
 - Open **Help & Self-Test** and click **Run Golden Self-Test (26 checks)** to verify math, geodesy, parser, and KPI accuracy directly in your browser.
 
 ---
@@ -156,7 +157,7 @@ Open `http://localhost:3000` in your browser.
 
 - **Online (Hosted Web App with API key):** Defaults to **Google Maps** (`Hybrid` imagery) showing KPI-colored site pins, clickable `InfoWindow` summaries, concentric RF sector rings, problem area hulls, violation lines, and a geodesic ruler.
 - **Offline (`file://`, no internet, or no key):** Automatically switches to the **Offline Vector Canvas** with identical RF sector geometry, pan/zoom, hit-testing, hulls, violation lines, ruler, and GeoJSON overlays.
-- You can toggle between both modes at any time from the **Sites Map** toolbar.
+- The downloadable offline file contains no Google Maps code. The toggle appears only in the hosted web app with a key.
 
 ---
 
@@ -178,7 +179,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.1.0`** *(current)* | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
+| **`v2.2.0`** *(current)* | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
+| `v2.1.0` | `v2` | 2026-12-31 | Google Maps in Sites Map & Site 360, Apple-inspired UI system, versioned offline releases, world-class README | [`releases/RNIS-v2.1.0.html`](./releases/RNIS-v2.1.0.html) |
 | `v2.0.0` | `v2` | 2026-12-31 | Complete 13-view RNIS workbench, CSDB Schema Learner, Nokia RAML parser, KPI & Area engine, 3GPP rules, KML/XLSX/`.rnisproj` | — |
 
 See full details in **[CHANGELOG.md](./CHANGELOG.md)**.
@@ -229,22 +231,23 @@ To enable live interactive **Google Maps** when hosting the web app:
 ## Verification & Self-Tests
 
 ```bash
-# Run all 11 automated integration & regression suites (Node built-in test runner)
-npx tsx --test tests/rnis.test.ts
+npm test                                   # 139 tests on the data path, KPI maths, settings and rules
+npm run build:offline                      # builds dist/RNIS.html and checks that it is self-contained
+python3 tests/browser/audit.py             # 102 checks in a real browser, opened from file:// (needs Playwright and openpyxl)
 ```
 
-Covers:
-- 26/26 Golden Self-Test checks
-- Safe AST expression evaluator (no `eval` / `new Function`)
-- Streaming XML chunk-boundary invariance & XXE safety
-- `.xml` / `.gz` / `.zip` archive extraction
-- Nokia RAML `NRCELL` `trackingAreaDN` resolution & CSDB correlation
-- Schema Learner across dev & held-out CSDB layouts (including DMS coordinates)
-- Pure-TS XLSX roundtrip & CSV formula-injection neutralization
-- Clean demo (0 S/D findings) vs. Faulty demo (injected faults + problem area detection)
-- False-area regression test
-- OGC KML 2.2 Pro & Web-safe export validation
-- Anonymiser & `.rnisproj` SHA-256 pack/unpack roundtrip
+What they cover:
+- Every one of the 70 rules detects its own injected fault, can be switched off, and never reports more than 100% coverage.
+- PCI collision, mod 3 and missing neighbours equal an independent brute-force calculation on random networks.
+- Every rule parameter and analysis setting changes the result.
+- Import order and repeated imports do not change the result.
+- Broken, truncated and hostile files produce a message, not a crash.
+- Save and open, encryption, and every Google Earth export option.
+
+Known limits:
+- Parameter and counter names in the default dictionary are marked by confidence. Check those marked `C (VERIFY)` against your own dump.
+- `LTE-IDL-002` and `NR-TDD-002` from the specification are not built. Only Nokia RAML dumps are supported.
+- Tested up to a 309 MB dump with 1.19 million objects, and 60,000 cells. Much larger dumps may exceed browser memory, so load only the classes you need.
 
 ---
 
@@ -258,6 +261,6 @@ Covers:
 
 <div align="center">
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.1.0`**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.2.0`**
 
 </div>

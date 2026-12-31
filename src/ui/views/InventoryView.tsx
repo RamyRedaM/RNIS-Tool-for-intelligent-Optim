@@ -24,11 +24,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
       if (filters.tech !== 'ALL' && c.tech !== filters.tech) return false;
       if (!q) return true;
       const pci = String(c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? '');
-      return c.cellName.toLowerCase().includes(q) || c.siteCode.toLowerCase().includes(q) || (c.mrbtsId || '').includes(q) || pci.includes(q);
+      return c.cellName.toLowerCase().includes(q) || c.siteCode.toLowerCase().includes(q) || (c.mrbtsId || c.wbtsId || '').includes(q) || pci === q;
     });
     list.sort((a, b) => {
       const getV = (c: Cell) => sortField === 'pci' ? (c.lte?.pci ?? c.nr?.pci ?? c.umts?.psc ?? -1) : (c[sortField] ?? '');
       const va = getV(a), vb = getV(b);
+      if ((va === '' || va === -1) !== (vb === '' || vb === -1)) return va === '' || va === -1 ? 1 : -1; // empty values last
       if (typeof va === 'number' && typeof vb === 'number') return sortAsc ? va - vb : vb - va;
       return sortAsc ? String(va).localeCompare(String(vb)) : String(vb).localeCompare(String(va));
     });
@@ -36,6 +37,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
   }, [project.cells, filters, sortField, sortAsc]);
 
   const pageRows = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  React.useEffect(() => { setPage(0); }, [filters.search, filters.tech, project.cells.length]);
 
   const toggleSort = (f: typeof sortField) => {
     if (sortField === f) setSortAsc(!sortAsc);
@@ -118,6 +120,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
                   <th className="px-3 py-2 text-right font-medium">TAC / LAC</th>
                   <th className="px-3 py-2 text-right font-medium">E/M Tilt</th>
                   <th className="px-3 py-2 text-left font-medium">State</th>
+                  <th className="px-3 py-2 text-left font-medium">Source</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
@@ -143,6 +146,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
                       <td className="px-3 py-2 text-right font-mono">{c.lte?.tac ?? c.nr?.tac ?? c.umts?.lac ?? '-'}</td>
                       <td className="px-3 py-2 text-right">{c.elecTiltDeg ?? '-'}° / {c.mechTiltDeg ?? '-'}°</td>
                       <td className="px-3 py-2 text-slate-500">{c.adminState}</td>
+                      <td className="px-3 py-2 text-slate-500">{c.source === 'both' ? 'CSDB + dump' : c.source === 'dump' ? 'Dump only' : 'CSDB'}</td>
                     </tr>
                   );
                 })}

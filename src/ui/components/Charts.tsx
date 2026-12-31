@@ -22,7 +22,7 @@ export const SimpleBarChart: React.FC<{ items: BarItem[]; height?: number; unit?
           <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded overflow-hidden">
             <div
               className="h-full rounded transition-all"
-              style={{ width: `${Math.max(2, (it.value / max) * 100)}%`, backgroundColor: it.color || 'var(--rnis-accent)' }}
+              style={{ width: `${it.value > 0 ? Math.max(2, (it.value / max) * 100) : 0}%`, backgroundColor: it.color || 'var(--rnis-accent)' }}
             />
           </div>
           {it.sublabel && <div className="text-[10px] text-slate-500">{it.sublabel}</div>}
@@ -67,7 +67,7 @@ export const TrendLineChart: React.FC<{
       })}
       {labels.map((lbl, i) => (
         <text key={i} x={xPos(i)} y={height - 6} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">
-          {lbl.slice(5, 10)}
+          {i % Math.max(1, Math.ceil(labels.length / 10)) === 0 ? lbl.slice(5, 10) : ''}
         </text>
       ))}
       {series.map(s => {

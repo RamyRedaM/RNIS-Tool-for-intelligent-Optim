@@ -1,6 +1,6 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { ProjectState, Issue } from '../model/types';
-import type { RnisConfig } from '../config/defaults';
+import { mergeConfig, type RnisConfig } from '../config/defaults';
 import { sha256Hex } from './security';
 
 /**
@@ -11,7 +11,7 @@ import { sha256Hex } from './security';
  */
 
 export const RNIS_SCHEMA_VERSION = 2;
-export const RNIS_APP_VERSION = '2.1.0';
+export const RNIS_APP_VERSION = '2.2.0';
 
 interface ProjectManifest {
   schemaVersion: number;
@@ -75,6 +75,7 @@ export async function packProject(
       ruleExceptions: state.ruleExceptions,
       demoMeta: state.demoMeta,
       geojsonOverlay: state.geojsonOverlay,
+      resultsStale: state.resultsStale,
     })),
     'audit/log.ndjson': strToU8(state.auditLog.map(a => JSON.stringify(a)).join('\n')),
   };
@@ -158,7 +159,8 @@ export async function unpackProject(
     }
   }
 
-  const archive = unzipSync(zipBytes);
+  let archive: ReturnType<typeof unzipSync>;
+  try { archive = unzipSync(zipBytes); } catch { throw new Error('This is not a valid .rnisproj file, or it is damaged.'); }
   if (!archive['manifest.json']) {
     throw new Error('Invalid .rnisproj archive: missing manifest.json');
   }
@@ -193,7 +195,8 @@ export async function unpackProject(
     }
   };
 
-  const config = safeParse<RnisConfig | null>('config/config.json', null);
+  const savedConfig = safeParse<unknown>('config/config.json', null);
+  const config = savedConfig ? mergeConfig(savedConfig) : null;
   const tmplData = safeParse<{ templates: ProjectState['templates']; userSynonyms: ProjectState['userSynonyms'] }>('config/templates.json', { templates: [], userSynonyms: {} });
   const csdb = safeParse<Partial<ProjectState>>('csdb/canonical.json', {});
   const dump = safeParse<{ dumps: ProjectState['dumps']; mos: ProjectState['mos'] }>('dump/objects.json', { dumps: [], mos: [] });
@@ -216,7 +219,8 @@ export async function unpackProject(
     created: manifest.created || new Date().toISOString(),
     modified: manifest.modified || new Date().toISOString(),
     isDirty: false,
-    resultsStale: false,
+    // A lite file has no raw data, so its results cannot be recalculated and are kept as they are
+    resultsStale: Boolean(results.resultsStale) || (manifest.appVersion !== RNIS_APP_VERSION && Boolean(csdb.cells?.length) && manifest.mode === 'full'),
     sites: csdb.sites || [],
     nodes: csdb.nodes || [],
     sectors: csdb.sectors || [],

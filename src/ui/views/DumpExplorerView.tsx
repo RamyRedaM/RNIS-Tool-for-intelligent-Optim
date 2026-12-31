@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { Pager, usePages } from '../components/Pager';
 import type { ProjectState } from '../../model/types';
 
 interface DumpExplorerViewProps {
@@ -8,14 +9,20 @@ interface DumpExplorerViewProps {
 
 export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onVerifyParam }) => {
   const [tab, setTab] = useState<'objects' | 'resolver'>('resolver');
-  const classes = useMemo(() => [...new Set(project.mos.map(m => m.class))].sort(), [project.mos]);
+  const [query, setQuery] = useState('');
+  const counts = useMemo(() => { const m = new Map<string, number>(); for (const x of project.mos) m.set(x.class, (m.get(x.class) ?? 0) + 1); return m; }, [project.mos]);
+  const classes = useMemo(() => [...counts.keys()].sort(), [counts]);
   const [selectedClass, setSelectedClass] = useState<string>(classes[0] || '');
   const activeClass = selectedClass && classes.includes(selectedClass) ? selectedClass : (classes[0] || '');
 
   const classMos = useMemo(
-    () => project.mos.filter(m => m.class === activeClass).slice(0, 120),
-    [project.mos, activeClass]
+    () => {
+      const q = query.trim().toLowerCase();
+      return project.mos.filter(m => m.class === activeClass && (!q || m.dn.toLowerCase().includes(q) || Object.entries(m.params).some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q))));
+    },
+    [project.mos, activeClass, query]
   );
+  const pg = usePages(classMos, 50, activeClass + query);
 
   return (
     <div className="p-5 space-y-4">
@@ -77,7 +84,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded p-2 space-y-0.5 max-h-[520px] overflow-y-auto">
             {classes.map(cls => {
-              const cnt = project.mos.filter(m => m.class === cls).length;
+              const cnt = counts.get(cls) ?? 0;
               return (
                 <button
                   key={cls}
@@ -91,6 +98,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
             })}
           </div>
           <div className="lg:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-auto max-h-[520px]">
+            <input aria-label="Filter objects" value={query} onChange={e => setQuery(e.target.value)} placeholder="Filter by DN or parameter, for example phyCellId=120" className="w-full h-9 px-3 text-xs bg-transparent border-b border-slate-200 dark:border-slate-800" />
             <table className="w-full text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 sticky top-0">
                 <tr>
@@ -99,7 +107,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {classMos.map(m => (
+                {pg.rows.map(m => (
                   <tr key={m.dn}>
                     <td className="px-3 py-2 font-mono text-[11px] whitespace-nowrap">{m.dn}</td>
                     <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-400">
@@ -109,6 +117,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
                 ))}
               </tbody>
             </table>
+            <Pager page={pg.page} pages={pg.pages} total={pg.total} onPage={pg.setPage} />
           </div>
         </div>
       )}

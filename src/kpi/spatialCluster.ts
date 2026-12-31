@@ -1,5 +1,6 @@
-import { convexHullBuffered, haversineMeters, pointInPolygon } from '../geo/geodesy';
-import type { Cell, KpiCellSummary, ProblemArea, Site, SpatialClass } from '../model/types';
+import { convexHullBuffered, haversineMeters, pointInPolygon, SpatialGridIndex } from '../geo/geodesy';
+import { isValueBad } from './kpiEngine';
+import type { Cell, KpiCellSummary, KpiSeriesPoint, ProblemArea, Site, SpatialClass } from '../model/types';
 import type { KpiCatalogEntry } from '../config/defaults';
 import { uid } from '../core/security';
 
@@ -16,7 +17,8 @@ export function classifyProblemAreas(
   cells: Cell[],
   summaries: KpiCellSummary[],
   catalog: KpiCatalogEntry[],
-  options: { clusterMinSites?: number; clusterDegradedShare?: number; layerWideShare?: number; layerWideMinClusters?: number; epsOverrideKm?: number } = {}
+  options: { clusterMinSites?: number; clusterDegradedShare?: number; layerWideShare?: number; layerWideMinClusters?: number; epsOverrideKm?: number } = {},
+  points: KpiSeriesPoint[] = []
 ): ProblemArea[] {
   const minPts = options.clusterMinSites ?? 3;
   const minDegShare = options.clusterDegradedShare ?? 0.4;
@@ -31,7 +33,8 @@ export function classifyProblemAreas(
   for (const k of catalog) kpiById.set(k.id, k);
 
   // Degraded summaries (bad or critical)
-  const degraded = summaries.filter(s => s.status === 'bad' || s.status === 'critical');
+  const isDegraded = (s: KpiCellSummary) => s.degraded ?? (s.status === 'bad' || s.status === 'critical');
+  const degraded = summaries.filter(isDegraded);
   if (degraded.length === 0) return [];
 
   // Map sites that have ANY valid KPI data
@@ -59,62 +62,18 @@ export function classifyProblemAreas(
   if (options.epsOverrideKm && options.epsOverrideKm > 0) {
     epsM = options.epsOverrideKm * 1000;
   } else if (validSites.length >= 4) {
+    const grid = new SpatialGridIndex<Site & { lat: number; lon: number }>(0.05);
+    for (const s of validSites) grid.insert(s.lat, s.lon, s);
     const thirdDists: number[] = [];
-    for (let i = 0; i < validSites.length; i++) {
-      const dists: number[] = [];
-      for (let j = 0; j < validSites.length; j++) {
-        if (i === j) continue;
-        dists.push(haversineMeters(validSites[i].lat, validSites[i].lon, validSites[j].lat, validSites[j].lon));
+    for (const s of validSites) {
+      for (const radius of [3000, 12000, 50000]) {
+        const dists = grid.queryRadius(s.lat, s.lon, radius).filter(o => o !== s).map(o => haversineMeters(s.lat, s.lon, o.lat, o.lon)).sort((a, b) => a - b);
+        if (dists.length >= 3) { thirdDists.push(dists[2]); break; }
       }
-      dists.sort((a, b) => a - b);
-      if (dists[2] !== undefined) thirdDists.push(dists[2]);
     }
     thirdDists.sort((a, b) => a - b);
     const med = thirdDists[Math.floor(thirdDists.length / 2)] ?? 1200;
     epsM = Math.max(500, Math.min(8000, med * 1.5));
-  }
-
-  // Build degraded site points
-  const degSites = [...degCellsBySite.keys()]
-    .map(sk => siteByKey.get(sk))
-    .filter((s): s is Site & { lat: number; lon: number } => Boolean(s && s.lat !== null && s.lon !== null));
-
-  // DBSCAN on physical site points
-  const visited = new Set<string>();
-  const clustered = new Set<string>();
-  const clusters: (Site & { lat: number; lon: number })[][] = [];
-  const noise: (Site & { lat: number; lon: number })[] = [];
-
-  const regionQuery = (pt: Site & { lat: number; lon: number }) =>
-    degSites.filter(o => haversineMeters(pt.lat, pt.lon, o.lat, o.lon) <= epsM);
-
-  for (const s of degSites) {
-    if (visited.has(s.siteKey)) continue;
-    visited.add(s.siteKey);
-    const nbrs = regionQuery(s);
-    if (nbrs.length < minPts) {
-      noise.push(s);
-    } else {
-      const cluster: (Site & { lat: number; lon: number })[] = [];
-      const queue = [...nbrs];
-      while (queue.length > 0) {
-        const cur = queue.shift()!;
-        if (!visited.has(cur.siteKey)) {
-          visited.add(cur.siteKey);
-          const curNbrs = regionQuery(cur);
-          if (curNbrs.length >= minPts) {
-            for (const nn of curNbrs) {
-              if (!visited.has(nn.siteKey)) queue.push(nn);
-            }
-          }
-        }
-        if (!clustered.has(cur.siteKey)) {
-          clustered.add(cur.siteKey);
-          cluster.push(cur);
-        }
-      }
-      clusters.push(cluster);
-    }
   }
 
   const areas: ProblemArea[] = [];
@@ -156,6 +115,40 @@ export function classifyProblemAreas(
     }
   };
 
+  // Onset is read from the KPI series: the start of the latest unbroken run of bad periods for each cell
+  const series = new Map<string, KpiSeriesPoint[]>();
+  const degradedKeys = new Set(degraded.map(s => `${s.cellKey}|${s.kpiId}`));
+  for (const p of points) {
+    const k = `${p.cellKey}|${p.kpiId}`;
+    if (!degradedKeys.has(k)) continue;
+    const arr = series.get(k);
+    if (arr) arr.push(p); else series.set(k, [p]);
+  }
+  const onsetFor = (cellKeys: Iterable<string>, kpiId: string): { onsetTime: string; simultaneousOnset: boolean } => {
+    const kpi = kpiById.get(kpiId);
+    const starts: string[] = [];
+    let fromStart = 0;
+    for (const ck of cellKeys) {
+      const pts = (series.get(`${ck}|${kpiId}`) ?? []).slice().sort((a, b) => a.ts.localeCompare(b.ts));
+      if (!pts.length || !kpi) continue;
+      const bad = pts.map(p => {
+        const v = p.num != null && p.den != null && p.den > 0 ? (100 * p.num) / p.den : p.value;
+        return v !== null && v !== undefined && isValueBad(v, kpi);
+      });
+      let i = bad.lastIndexOf(true);
+      if (i < 0) continue;
+      while (i > 0 && bad[i - 1]) i--;
+      starts.push(pts[i].ts);
+      if (i === 0) fromStart++;
+    }
+    if (!starts.length) return { onsetTime: 'Not available from the loaded KPI data', simultaneousOnset: false };
+    const freq = new Map<string, number>();
+    for (const s of starts) freq.set(s, (freq.get(s) ?? 0) + 1);
+    const [ts, n] = [...freq.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    const label = ts.replace('T', ' ').replace(/:00(\.000)?Z$/, ' UTC');
+    return { onsetTime: fromStart > starts.length / 2 ? `Already degraded at the first sample (${label})` : `${label} (${n} of ${starts.length} cells)`, simultaneousOnset: starts.length > 1 && n / starts.length >= 0.6 };
+  };
+
   // Detect Layer-wide issues first (>= 30% of carrier layer degraded on same KPI in >= 3 separate clusters)
   const layerDegraded = new Map<string, Set<string>>();
   for (const s of degraded) {
@@ -167,13 +160,38 @@ export function classifyProblemAreas(
     layerDegraded.set(key, set);
   }
   const layerReportedKeys = new Set<string>();
+  // Count cells with a valid KPI per carrier layer once, not once per layer and cell
+  const layerTotals = new Map<string, number>();
+  for (const s of summaries) {
+    if (s.status === 'no_data' || s.status === 'low_samples') continue;
+    const c = cellByKey.get(s.cellKey);
+    if (c) layerTotals.set(`${c.band}|${s.kpiId}`, (layerTotals.get(`${c.band}|${s.kpiId}`) ?? 0) + 1);
+  }
+  /** Separate groups of affected sites on the ground, so the test does not depend on cluster names in the CSDB. */
+  const groundGroups = (keys: string[]): number => {
+    const pts = [...new Set(keys)].map(k => siteByKey.get(k)).filter((s): s is Site & { lat: number; lon: number } => Boolean(s && s.lat !== null && s.lon !== null));
+    const g = new SpatialGridIndex<string>(0.05);
+    for (const p of pts) g.insert(p.lat, p.lon, p.siteKey);
+    const seen = new Set<string>();
+    let groups = 0;
+    for (const p of pts) {
+      if (seen.has(p.siteKey)) continue;
+      groups++;
+      const stack = [p]; seen.add(p.siteKey);
+      while (stack.length) {
+        const cur = stack.pop()!;
+        for (const nk of g.queryRadius(cur.lat, cur.lon, epsM)) if (!seen.has(nk)) { seen.add(nk); stack.push(siteByKey.get(nk) as Site & { lat: number; lon: number }); }
+      }
+    }
+    return groups;
+  };
   for (const [key, cellSet] of layerDegraded.entries()) {
     const [band, kpiId] = key.split('|');
-    const totalOnBand = cells.filter(c => c.band === band && summaries.some(s => s.cellKey === c.cellKey && s.kpiId === kpiId && s.status !== 'no_data')).length;
+    const totalOnBand = layerTotals.get(key) ?? 0;
     if (totalOnBand >= 10 && cellSet.size / totalOnBand >= layerShare) {
       const affectedCells = [...cellSet].map(ck => cellByKey.get(ck)!).filter(Boolean);
-      const distinctClusters = new Set(affectedCells.map(c => c.cluster));
-      if (distinctClusters.size >= layerMinClusters) {
+      const named = new Set(affectedCells.map(c => c.cluster || c.region).filter(n => n && n !== 'Imported'));
+      if (Math.max(named.size, groundGroups(affectedCells.map(c => c.siteKey))) >= layerMinClusters) {
         const siteKeys = [...new Set(affectedCells.map(c => c.siteKey))];
         const pts = siteKeys.map(sk => siteByKey.get(sk)).filter((s): s is Site & { lat: number; lon: number } => Boolean(s && s.lat !== null && s.lon !== null));
         const cLat = pts.reduce((a, p) => a + p.lat, 0) / Math.max(1, pts.length);
@@ -183,7 +201,7 @@ export function classifyProblemAreas(
         areas.push({
           id: uid('pa'),
           spatialClass: 'Layer-wide',
-          title: `Layer-wide ${band} — ${kpiName} (${Math.round((cellSet.size / totalOnBand) * 100)}% degraded)`,
+          title: `Layer-wide ${band} - ${kpiName} (${Math.round((cellSet.size / totalOnBand) * 100)}% degraded)`,
           dominantKpiId: kpiId,
           dominantKpiName: kpiName,
           tech: affectedCells[0]?.tech || 'Mixed',
@@ -192,14 +210,61 @@ export function classifyProblemAreas(
           hullPolygon: convexHullBuffered(pts.map(p => [p.lat, p.lon]), 250),
           center: [cLat, cLon],
           degradedSites: siteKeys.length,
-          totalSitesInHull: totalOnBand,
+          totalSitesInHull: new Set(cells.filter(c => c.band === band).map(c => c.siteKey)).size,
           degradedShare: Number((cellSet.size / totalOnBand).toFixed(2)),
-          onsetTime: 'Simultaneous layer event',
-          simultaneousOnset: true,
+          ...onsetFor(cellSet, kpiId),
           commonFactors: computeFactors(new Set(siteKeys), affectedCells),
           checklist: checklistFor('Layer-wide'),
         });
       }
+    }
+  }
+
+  // Cells already explained by a layer-wide issue do not also form site clusters
+  const remaining = (sk: string) => (degCellsBySite.get(sk) ?? []).filter(it => !layerReportedKeys.has(`${it.cell.band}|${it.summary.kpiId}`));
+
+  // Build degraded site points
+  const degSites = [...degCellsBySite.keys()]
+    .filter(sk => remaining(sk).length > 0)
+    .map(sk => siteByKey.get(sk))
+    .filter((s): s is Site & { lat: number; lon: number } => Boolean(s && s.lat !== null && s.lon !== null));
+
+  // DBSCAN on physical site points
+  const visited = new Set<string>();
+  const clustered = new Set<string>();
+  const clusters: (Site & { lat: number; lon: number })[][] = [];
+  const noise: (Site & { lat: number; lon: number })[] = [];
+
+  const degGrid = new SpatialGridIndex<Site & { lat: number; lon: number }>(0.05);
+  for (const s of degSites) degGrid.insert(s.lat, s.lon, s);
+  const regionQuery = (pt: Site & { lat: number; lon: number }) => degGrid.queryRadius(pt.lat, pt.lon, epsM);
+
+  for (const s of degSites) {
+    if (visited.has(s.siteKey)) continue;
+    visited.add(s.siteKey);
+    const nbrs = regionQuery(s);
+    if (nbrs.length < minPts) {
+      noise.push(s);
+    } else {
+      const cluster: (Site & { lat: number; lon: number })[] = [];
+      const queue = [...nbrs];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        if (!visited.has(cur.siteKey)) {
+          visited.add(cur.siteKey);
+          const curNbrs = regionQuery(cur);
+          if (curNbrs.length >= minPts) {
+            for (const nn of curNbrs) {
+              if (!visited.has(nn.siteKey)) queue.push(nn);
+            }
+          }
+        }
+        if (!clustered.has(cur.siteKey)) {
+          clustered.add(cur.siteKey);
+          cluster.push(cur);
+        }
+      }
+      clusters.push(cluster);
     }
   }
 
@@ -214,11 +279,9 @@ export function classifyProblemAreas(
     const clCells: Cell[] = [];
     const kpiCounts = new Map<string, number>();
     for (const s of cl) {
-      for (const item of degCellsBySite.get(s.siteKey) || []) {
-        if (!layerReportedKeys.has(`${item.cell.band}|${item.summary.kpiId}`)) {
-          clCells.push(item.cell);
-          kpiCounts.set(item.summary.kpiId, (kpiCounts.get(item.summary.kpiId) || 0) + 1);
-        }
+      for (const item of remaining(s.siteKey)) {
+        clCells.push(item.cell);
+        kpiCounts.set(item.summary.kpiId, (kpiCounts.get(item.summary.kpiId) || 0) + 1);
       }
     }
     if (clCells.length === 0) continue;
@@ -234,7 +297,7 @@ export function classifyProblemAreas(
       id: uid('pa'),
       spatialClass,
       title: spatialClass === 'Area'
-        ? `Area: ${cl.length} sites (${Math.round(degShare * 100)}% of ${totalInHull}) — ${domKpiName}`
+        ? `Area: ${cl.length} sites (${Math.round(degShare * 100)}% of ${totalInHull}) - ${domKpiName}`
         : `Small group: ${cl.length} degraded of ${totalInHull} sites in hull (below ${Math.round(minDegShare * 100)}% area test)`,
       dominantKpiId: domKpiId,
       dominantKpiName: domKpiName,
@@ -246,25 +309,32 @@ export function classifyProblemAreas(
       degradedSites: cl.length,
       totalSitesInHull: totalInHull,
       degradedShare: Number(degShare.toFixed(2)),
-      onsetTime: 'Day 12 14:00 (check KPI trend)',
-      simultaneousOnset: spatialClass === 'Area',
+      ...onsetFor(new Set(clCells.map(c => c.cellKey)), domKpiId),
       commonFactors: computeFactors(skSet, clCells),
       checklist: checklistFor(spatialClass),
     });
+  }
+
+  // Degraded sites without coordinates cannot be clustered, but they must still be reported
+  for (const sk of degCellsBySite.keys()) {
+    const s = siteByKey.get(sk);
+    if (s && s.lat !== null && s.lon !== null) continue;
+    if (remaining(sk).length) noise.push({ ...(s ?? { siteKey: sk, siteCode: sk, siteName: sk, region: '', cluster: '', city: '', siteType: 'macro' as const, nodes: [] }), lat: NaN, lon: NaN });
   }
 
   // Classify remaining noise sites (Single site, Single sector, Single cell) + neighbouring pairs (Small group)
   const usedNoise = new Set<string>();
   for (let i = 0; i < noise.length; i++) {
     const s = noise[i];
-    if (usedNoise.has(s.siteKey)) continue;
-    const items = (degCellsBySite.get(s.siteKey) || []).filter(it => !layerReportedKeys.has(`${it.cell.band}|${it.summary.kpiId}`));
+    // A site first seen as isolated can later join a cluster. It must not be reported twice.
+    if (usedNoise.has(s.siteKey) || clustered.has(s.siteKey)) continue;
+    const items = remaining(s.siteKey);
     if (items.length === 0) continue;
 
     // Check if there is 1 close neighbouring degraded site (Small group pair)
-    const partner = noise.find(o => o.siteKey !== s.siteKey && !usedNoise.has(o.siteKey) && haversineMeters(s.lat, s.lon, o.lat, o.lon) <= epsM * 1.1);
+    const partner = noise.find(o => o.siteKey !== s.siteKey && !usedNoise.has(o.siteKey) && !clustered.has(o.siteKey) && haversineMeters(s.lat, s.lon, o.lat, o.lon) <= epsM);
     if (partner && items.length <= 2) {
-      const pItems = (degCellsBySite.get(partner.siteKey) || []).filter(it => !layerReportedKeys.has(`${it.cell.band}|${it.summary.kpiId}`));
+      const pItems = remaining(partner.siteKey);
       if (pItems.length > 0) {
         usedNoise.add(s.siteKey);
         usedNoise.add(partner.siteKey);
@@ -274,7 +344,7 @@ export function classifyProblemAreas(
         areas.push({
           id: uid('pa'),
           spatialClass: 'Small group',
-          title: `Small group: 2 neighbouring sites (${s.siteCode}, ${partner.siteCode}) — ${domKpiName}`,
+          title: `Small group: 2 neighbouring sites (${s.siteCode}, ${partner.siteCode}) - ${domKpiName}`,
           dominantKpiId: domKpiId,
           dominantKpiName: domKpiName,
           tech: allCells[0].tech,
@@ -285,8 +355,7 @@ export function classifyProblemAreas(
           degradedSites: 2,
           totalSitesInHull: 2,
           degradedShare: 1.0,
-          onsetTime: 'Recent',
-          simultaneousOnset: false,
+          ...onsetFor(new Set(allCells.map(c => c.cellKey)), domKpiId),
           commonFactors: computeFactors(new Set([s.siteKey, partner.siteKey]), allCells),
           checklist: checklistFor('Small group'),
         });
@@ -306,19 +375,18 @@ export function classifyProblemAreas(
     areas.push({
       id: uid('pa'),
       spatialClass,
-      title: `${spatialClass}: ${s.siteCode}${spatialClass === 'Single cell' ? ` (${uniqCells[0].cellName})` : ''} — ${domKpiName}`,
+      title: `${spatialClass}: ${s.siteCode}${spatialClass === 'Single cell' ? ` (${uniqCells[0].cellName})` : ''} - ${domKpiName}`,
       dominantKpiId: domKpiId,
       dominantKpiName: domKpiName,
       tech: uniqTechs.size === 1 ? [...uniqTechs][0] : 'Mixed',
       siteKeys: [s.siteKey],
       cellKeys: uniqCells.map(c => c.cellKey),
-      hullPolygon: convexHullBuffered([[s.lat, s.lon]], 220),
-      center: [s.lat, s.lon],
+      hullPolygon: Number.isFinite(s.lat) ? convexHullBuffered([[s.lat, s.lon]], 220) : [],
+      center: Number.isFinite(s.lat) ? [s.lat, s.lon] : [0, 0],
       degradedSites: 1,
       totalSitesInHull: 1,
       degradedShare: 1.0,
-      onsetTime: 'Ongoing',
-      simultaneousOnset: false,
+      ...onsetFor(uniqCells.map(c => c.cellKey), domKpiId),
       commonFactors: computeFactors(new Set([s.siteKey]), uniqCells),
       checklist: checklistFor(spatialClass),
     });

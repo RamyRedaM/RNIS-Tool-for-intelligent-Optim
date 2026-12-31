@@ -27,12 +27,39 @@ function unescapeXmlText(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
+const attr = (tag: string, name: string): string => {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+  return m ? unescapeXmlText(m[1] ?? m[2] ?? '') : '';
+};
+
+/** Style indexes that Excel shows as a date or time, so serial numbers can become ISO text. */
+function dateStyleIndexes(stylesXml: string): Set<number> {
+  const custom = new Map<number, string>();
+  for (const m of stylesXml.matchAll(/<numFmt\s[^>]*>/g)) custom.set(Number(attr(m[0], 'numFmtId')), attr(m[0], 'formatCode'));
+  const out = new Set<number>();
+  const xfs = /<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/.exec(stylesXml)?.[1] ?? '';
+  let i = 0;
+  for (const m of xfs.matchAll(/<xf\s[^>]*>/g)) {
+    const id = Number(attr(m[0], 'numFmtId'));
+    const code = (custom.get(id) ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+    if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || /[ymdhs]/i.test(code)) out.add(i);
+    i++;
+  }
+  return out;
+}
+
+export function excelSerialToIso(serial: number, date1904 = false): string {
+  const ms = Math.round((serial - (date1904 ? 24107 : 25569)) * 86400000 / 1000) * 1000;
+  const iso = new Date(ms).toISOString().slice(0, 19);
+  return iso.endsWith('T00:00:00') ? iso.slice(0, 10) : iso;
+}
+
 function parseSharedStrings(xml: string): string[] {
   const strings: string[] = [];
-  const siRe = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
+  const siRe = /<si(?:\s[^>]*)?\/>|<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g;
   let m: RegExpExecArray | null;
   while ((m = siRe.exec(xml)) !== null) {
-    const inner = m[1];
+    const inner = (m[1] ?? '').replace(/<rPh[\s\S]*?<\/rPh>/g, ''); // drop phonetic hints
     // Concatenate all <t> elements inside <si> (handles rich text runs)
     const tRe = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
     let t: RegExpExecArray | null;
@@ -45,7 +72,7 @@ function parseSharedStrings(xml: string): string[] {
   return strings;
 }
 
-function parseSheetXml(xml: string, sharedStrings: string[]): { rows: string[][]; merges: string[] } {
+function parseSheetXml(xml: string, sharedStrings: string[], dateStyles: Set<number>, date1904: boolean): { rows: string[][]; merges: string[] } {
   const rows: string[][] = [];
   const merges: string[] = [];
 
@@ -55,10 +82,13 @@ function parseSheetXml(xml: string, sharedStrings: string[]): { rows: string[][]
     merges.push(mm[1]);
   }
 
-  const rowRe = /<row(?:\s[^>]*)?>([\s\S]*?)<\/row>/g;
+  // An empty <row .../> must not swallow the row after it
+  const rowRe = /<row(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/row>)/g;
+  const rowNumbers: number[] = [];
   let rm: RegExpExecArray | null;
   while ((rm = rowRe.exec(xml)) !== null) {
-    const rowXml = rm[1];
+    const rowXml = rm[1] ?? '';
+    const rowNo = Number(attr(rm[0].slice(0, rm[0].indexOf('>') + 1), 'r')) || 0;
     const rowArr: string[] = [];
     const cellRe = /<c\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cm: RegExpExecArray | null;
@@ -87,14 +117,17 @@ function parseSheetXml(xml: string, sharedStrings: string[]): { rows: string[][]
           val = rawV === '1' ? 'TRUE' : 'FALSE';
         } else {
           val = rawV;
+          const style = Number(attr(attrs, 's') || -1);
+          if (rawV !== '' && (cellType === '' || cellType === 'n') && dateStyles.has(style) && Number(rawV) > 0) val = excelSerialToIso(Number(rawV), date1904);
         }
       }
 
       while (rowArr.length < colIdx) rowArr.push('');
       rowArr[colIdx] = val;
     }
-    if (rowArr.some(c => c.length > 0)) {
+    if (rowArr.some(c => c && c.length > 0)) {
       rows.push(rowArr);
+      rowNumbers.push(rowNo || rows.length);
     }
   }
 
@@ -102,27 +135,35 @@ function parseSheetXml(xml: string, sharedStrings: string[]): { rows: string[][]
   for (const mRef of merges) {
     const parts = mRef.split(':');
     if (parts.length !== 2) continue;
-    const r1 = parseInt(parts[0].replace(/\D/g, ''), 10) - 1;
-    const r2 = parseInt(parts[1].replace(/\D/g, ''), 10) - 1;
+    const r1 = parseInt(parts[0].replace(/\D/g, ''), 10);
+    const r2 = parseInt(parts[1].replace(/\D/g, ''), 10);
     const c1 = colLettersToIndex(parts[0]);
     const c2 = colLettersToIndex(parts[1]);
-    if (r1 <= 5 && rows[r1] && rows[r1][c1]) {
-      const text = rows[r1][c1];
-      for (let r = r1; r <= Math.min(r2, 5); r++) {
-        if (!rows[r]) rows[r] = [];
-        for (let c = c1; c <= c2; c++) {
-          if (!rows[r][c]) rows[r][c] = text;
-        }
-      }
-    }
+    // Blank rows are dropped above, so match on the real Excel row number
+    const top = rowNumbers.indexOf(r1);
+    if (top < 0 || top > 5 || !rows[top][c1]) continue;
+    const text = rows[top][c1];
+    rowNumbers.forEach((n, i) => {
+      if (n < r1 || n > r2 || i > 5) return;
+      for (let c = c1; c <= c2; c++) if (!rows[i][c]) rows[i][c] = text;
+    });
   }
+  for (const r of rows) for (let c = 0; c < r.length; c++) if (r[c] === undefined) r[c] = '';
 
   return { rows, merges };
 }
 
 export function readXlsxBytes(bytes: Uint8Array, fileName = 'workbook.xlsx'): ParsedTable[] {
-  // Enforce zip expansion safety limit (basic guard)
-  const files = unzipSync(bytes);
+  // Read only what is needed, and refuse workbooks that expand to an unsafe size
+  let total = 0;
+  const files = unzipSync(bytes, {
+    filter: (f) => {
+      if (!/^xl\/(workbook|sharedStrings|styles)\.xml$|^xl\/_rels\/workbook\.xml\.rels$|^xl\/worksheets\/[^/]+\.xml$/i.test(f.name)) return false;
+      total += f.originalSize;
+      if (total > 1_500_000_000) throw new Error('Workbook expands beyond the 1.5 GB safety limit. Export it as CSV instead.');
+      return true;
+    },
+  });
   const warnings: string[] = [];
   if (fileName.toLowerCase().endsWith('.xlsm')) {
     warnings.push('Macro-enabled workbook (.xlsm): VBA macros were strictly ignored and never executed.');
@@ -137,22 +178,19 @@ export function readXlsxBytes(bytes: Uint8Array, fileName = 'workbook.xlsx'): Pa
   const relsXml = files['xl/_rels/workbook.xml.rels'] ? strFromU8(files['xl/_rels/workbook.xml.rels']) : '';
 
   const relMap = new Map<string, string>();
-  const relRe = /<Relationship\s+[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"/g;
-  let relM: RegExpExecArray | null;
-  while ((relM = relRe.exec(relsXml)) !== null) {
-    relMap.set(relM[1], relM[2].replace(/^\/+/, ''));
-  }
-
-  const sheetRe = /<sheet\s+[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g;
-  let sm: RegExpExecArray | null;
-  while ((sm = sheetRe.exec(wbXml)) !== null) {
-    const targetRaw = relMap.get(sm[2]) || '';
+  // Attribute order differs between Excel, openpyxl and other writers, so read each attribute by name
+  for (const m of relsXml.matchAll(/<(?:\w+:)?Relationship\s[^>]*>/g)) relMap.set(attr(m[0], 'Id'), attr(m[0], 'Target').replace(/^\/+/, ''));
+  for (const m of wbXml.matchAll(/<(?:\w+:)?sheet\s[^>]*>/g)) {
+    const targetRaw = relMap.get(attr(m[0], 'r:id')) || '';
     const target = targetRaw.startsWith('xl/') ? targetRaw : `xl/${targetRaw.replace(/^\.\//, '')}`;
-    sheetsMeta.push({ name: unescapeXmlText(sm[1]), target });
+    sheetsMeta.push({ name: attr(m[0], 'name'), target });
   }
+  const dateStyles = dateStyleIndexes(files['xl/styles.xml'] ? strFromU8(files['xl/styles.xml']) : '');
+  const date1904 = /date1904\s*=\s*"(1|true)"/.test(wbXml);
 
   // Fallback if workbook.xml order wasn't parsed
-  if (sheetsMeta.length === 0) {
+  if (!sheetsMeta.some(s => files[s.target])) {
+    sheetsMeta.length = 0;
     for (const k of Object.keys(files).sort()) {
       if (/^xl\/worksheets\/sheet\d+\.xml$/i.test(k)) {
         sheetsMeta.push({ name: k.replace(/^xl\/worksheets\/|\.xml$/gi, ''), target: k });
@@ -164,7 +202,7 @@ export function readXlsxBytes(bytes: Uint8Array, fileName = 'workbook.xlsx'): Pa
   for (const s of sheetsMeta) {
     const entry = files[s.target];
     if (!entry) continue;
-    const { rows } = parseSheetXml(strFromU8(entry), sharedStrings);
+    const { rows } = parseSheetXml(strFromU8(entry), sharedStrings, dateStyles, date1904);
     results.push({
       sheetName: s.name,
       rows,

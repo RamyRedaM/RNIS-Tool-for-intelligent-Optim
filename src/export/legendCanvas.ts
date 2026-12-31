@@ -19,7 +19,18 @@ export interface LegendSpec {
   note: string;
 }
 
-function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+type AnyCanvas = HTMLCanvasElement | OffscreenCanvas;
+/** True on the page and in workers that support OffscreenCanvas. */
+export function canDraw(): boolean { return typeof document !== 'undefined' || typeof OffscreenCanvas !== 'undefined'; }
+function makeCanvas(w: number, h: number): AnyCanvas {
+  if (typeof document === 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+async function canvasToPngBytes(canvas: AnyCanvas): Promise<Uint8Array> {
+  if (!('toBlob' in canvas)) return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
       if (!blob) {
@@ -37,10 +48,8 @@ export async function renderLegendPng(spec: LegendSpec): Promise<Uint8Array> {
   const topN = spec.topWorst.slice(0, 15);
   const height = 130 + spec.classes.length * 22 + (topN.length > 0 ? 34 + topN.length * 16 : 0) + (spec.topWorst.length > 15 ? 18 : 0);
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = makeCanvas(width * scale, height * scale);
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
   ctx.scale(scale, scale);
 
   // Panel background
@@ -108,7 +117,7 @@ export async function renderLegendPng(spec: LegendSpec): Promise<Uint8Array> {
 
     ctx.fillStyle = '#991b1b';
     ctx.font = 'bold 11px system-ui, sans-serif';
-    ctx.fillText(`Top ${topN.length} Worst Cells`, 14, y);
+    ctx.fillText(`Top ${topN.length} worst cells`, 14, y);
     y += 16;
 
     for (const item of topN) {
@@ -124,7 +133,7 @@ export async function renderLegendPng(spec: LegendSpec): Promise<Uint8Array> {
     if (spec.topWorst.length > 15) {
       ctx.fillStyle = '#64748b';
       ctx.font = 'italic 10px system-ui, sans-serif';
-      ctx.fillText(`+ ${spec.topWorst.length - 15} more in "Top Worst Cells" folder`, 14, y);
+      ctx.fillText(`+ ${spec.topWorst.length - 15} more in the worst cells folder`, 14, y);
       y += 14;
     }
   }
@@ -132,7 +141,7 @@ export async function renderLegendPng(spec: LegendSpec): Promise<Uint8Array> {
   y += 8;
   ctx.fillStyle = '#64748b';
   ctx.font = 'italic 10px system-ui, sans-serif';
-  ctx.fillText(spec.note.slice(0, 62), 14, height - 10);
+  ctx.fillText(spec.note.slice(0, 74), 14, height - 10);
 
   return canvasToPngBytes(canvas);
 }
@@ -141,10 +150,8 @@ export async function renderTitleBlockPng(projectName: string, subtitle: string)
   const scale = 2;
   const width = 320;
   const height = 56;
-  const canvas = document.createElement('canvas');
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const ctx = canvas.getContext('2d')!;
+  const canvas = makeCanvas(width * scale, height * scale);
+  const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
   ctx.scale(scale, scale);
 
   ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';

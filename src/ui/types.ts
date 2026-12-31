@@ -19,7 +19,6 @@ export interface AppFilters {
   search: string;
   tech: Tech | 'ALL';
   kpiId: string;
-  period: string;
 }
 
 export interface SelectionState {

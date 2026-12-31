@@ -264,3 +264,35 @@ export function pointInPolygon(lat: number, lon: number, poly: [number, number][
   }
   return inside;
 }
+
+export interface LatLonBounds { minLat: number; maxLat: number; minLon: number; maxLon: number }
+
+/** Bounds of the main body of points. Far outliers, such as swapped coordinates, do not stretch the view. */
+export function robustBounds(points: { lat: number; lon: number }[]): { bounds: LatLonBounds; outside: number } | null {
+  if (!points.length) return null;
+  const mid = (v: number[]) => v.sort((a, b) => a - b)[Math.floor(v.length / 2)];
+  const cLat = mid(points.map(p => p.lat)), cLon = mid(points.map(p => p.lon));
+  const dist = points.map(p => Math.hypot(p.lat - cLat, (p.lon - cLon) * Math.cos((cLat * Math.PI) / 180)));
+  const d90 = [...dist].sort((a, b) => a - b)[Math.floor(dist.length * 0.9)] || 0;
+  const limit = Math.max(0.05, d90 * 4);
+  const b = { minLat: Infinity, maxLat: -Infinity, minLon: Infinity, maxLon: -Infinity };
+  let outside = 0;
+  points.forEach((p, i) => {
+    if (dist[i] > limit) { outside++; return; }
+    b.minLat = Math.min(b.minLat, p.lat); b.maxLat = Math.max(b.maxLat, p.lat); b.minLon = Math.min(b.minLon, p.lon); b.maxLon = Math.max(b.maxLon, p.lon);
+  });
+  return { bounds: { minLat: b.minLat - 0.008, maxLat: b.maxLat + 0.008, minLon: b.minLon - 0.008, maxLon: b.maxLon + 0.008 }, outside };
+}
+
+/** Outer and inner rings of any GeoJSON polygon or line geometry, including Multi types and collections. */
+export function geoJsonLines(geometry: { type: string; coordinates?: unknown; geometries?: unknown } | null | undefined): [number, number][][] {
+  if (!geometry) return [];
+  const c = geometry.coordinates as never;
+  switch (geometry.type) {
+    case 'LineString': return [c];
+    case 'Polygon': case 'MultiLineString': return c;
+    case 'MultiPolygon': return (c as [number, number][][][]).flat();
+    case 'GeometryCollection': return ((geometry.geometries as never[]) ?? []).flatMap(g => geoJsonLines(g));
+    default: return [];
+  }
+}
