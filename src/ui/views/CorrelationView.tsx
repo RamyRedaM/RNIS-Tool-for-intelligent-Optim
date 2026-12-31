@@ -1,0 +1,107 @@
+import React, { useMemo, useState } from 'react';
+import type { CorrelationBucket, ProjectState } from '../../model/types';
+
+interface CorrelationViewProps {
+  project: ProjectState;
+  onResolveDiff: (corId: string, field: string, action: 'accepted_dump' | 'kept_csdb' | 'flagged') => void;
+}
+
+const BUCKET_LABELS: Record<CorrelationBucket, string> = {
+  matched_consistent: 'Matched & consistent',
+  matched_discrepancy: 'Matched with discrepancies',
+  csdb_only: 'CSDB only',
+  dump_only: 'Dump only',
+  key_conflict: 'Key conflict',
+  node_not_in_dump_scope: 'Node not in dump scope',
+};
+
+export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onResolveDiff }) => {
+  const [bucketFilter, setBucketFilter] = useState<CorrelationBucket | 'ALL'>('ALL');
+
+  const counts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const c of project.correlations) map[c.bucket] = (map[c.bucket] || 0) + 1;
+    return map;
+  }, [project.correlations]);
+
+  const rows = project.correlations.filter(c => bucketFilter === 'ALL' || c.bucket === bucketFilter);
+
+  return (
+    <div className="p-5 space-y-4">
+      <div>
+        <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">CSDB ↔ Dump Correlation</h1>
+        <p className="text-xs text-slate-500">One-to-one matching using MRBTS ID + Local Cell ID, CGI, eNB/gNB ID, and cell name.</p>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <button
+          onClick={() => setBucketFilter('ALL')}
+          className={`p-3 rounded border text-left transition-colors ${bucketFilter === 'ALL' ? 'border-[var(--rnis-accent)] bg-white dark:bg-slate-900' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'}`}
+        >
+          <div className="text-[11px] text-slate-500">All</div>
+          <div className="text-lg font-semibold tabular-nums">{project.correlations.length}</div>
+        </button>
+        {(Object.keys(BUCKET_LABELS) as CorrelationBucket[]).map((b) => (
+          <button
+            key={b}
+            onClick={() => setBucketFilter(b)}
+            className={`p-3 rounded border text-left transition-colors ${bucketFilter === b ? 'border-[var(--rnis-accent)] bg-white dark:bg-slate-900' : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'}`}
+          >
+            <div className="text-[11px] text-slate-500 truncate">{BUCKET_LABELS[b]}</div>
+            <div className={`text-lg font-semibold tabular-nums ${b === 'key_conflict' || b === 'matched_discrepancy' ? 'text-amber-600 dark:text-amber-400' : ''}`}>
+              {counts[b] || 0}
+            </div>
+          </button>
+        ))}
+      </div>
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-x-auto">
+        {rows.length === 0 ? (
+          <div className="p-10 text-center text-xs text-slate-500">No correlation records in this bucket.</div>
+        ) : (
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Bucket</th>
+                <th className="px-3 py-2 text-left font-medium">Site / MRBTS</th>
+                <th className="px-3 py-2 text-left font-medium">CSDB Cell</th>
+                <th className="px-3 py-2 text-left font-medium">Dump Cell</th>
+                <th className="px-3 py-2 text-left font-medium">Match / Conf</th>
+                <th className="px-3 py-2 text-left font-medium">Differences / Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
+              {rows.slice(0, 120).map((r) => (
+                <tr key={r.id}>
+                  <td className="px-3 py-2 font-medium whitespace-nowrap">{BUCKET_LABELS[r.bucket]}</td>
+                  <td className="px-3 py-2 font-mono">{r.siteCode} / {r.mrbtsId || '-'}</td>
+                  <td className="px-3 py-2 font-mono">{r.csdbCellName || '-'}</td>
+                  <td className="px-3 py-2 font-mono">{r.dumpCellName || '-'}</td>
+                  <td className="px-3 py-2 text-slate-500">{r.matchMethod || '-'} {r.confidence ? `(${Math.round(r.confidence * 100)}%)` : ''}</td>
+                  <td className="px-3 py-2 space-y-1">
+                    {r.diffs.map(d => (
+                      <div key={d.field} className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="font-medium">{d.field}:</span>
+                        <span>CSDB={String(d.csdbValue)} vs Dump={String(d.dumpValue)}</span>
+                        {d.resolution ? (
+                          <span className="text-emerald-600">{d.resolution}</span>
+                        ) : (
+                          <span className="flex gap-1.5">
+                            <button onClick={() => onResolveDiff(r.id, d.field, 'accepted_dump')} className="underline text-[var(--rnis-accent)]">Accept dump</button>
+                            <button onClick={() => onResolveDiff(r.id, d.field, 'kept_csdb')} className="underline text-slate-500">Keep CSDB</button>
+                            <button onClick={() => onResolveDiff(r.id, d.field, 'flagged')} className="underline text-amber-600">Flag</button>
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                    {r.note && <div className="text-[11px] text-slate-500">{r.note}</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+};

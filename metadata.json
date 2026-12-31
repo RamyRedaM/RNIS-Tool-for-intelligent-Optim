@@ -1,0 +1,6 @@
+{
+  "name": "RF Network Intelligence Studio",
+  "description": "Offline cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, and Google Earth KML/KMZ thematic mapping.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { checkOfflineFile } from './checkOffline.mjs';
+
+const rootDir = process.cwd();
+const distDir = path.join(rootDir, 'dist');
+const indexPath = path.join(distDir, 'index.html');
+const outPath = path.join(distDir, 'RNIS.html');
+
+console.log('[RNIS offline build] Running Vite production build...');
+const viteBin = path.join(rootDir, 'node_modules', 'vite', 'bin', 'vite.js');
+execFileSync(process.execPath, [viteBin, 'build'], { stdio: 'inherit', cwd: rootDir });
+
+if (!fs.existsSync(indexPath)) {
+  throw new Error(`Expected ${indexPath} after vite build`);
+}
+
+let html = fs.readFileSync(indexPath, 'utf8');
+
+// Inline CSS stylesheets cleanly (function replacer avoids $& / $' expansion bugs)
+html = html.replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*\/?>/gi, (full, href) => {
+  if (/^https?:\/\//i.test(href)) return full;
+  const rel = href.replace(/^\//, '');
+  const cssPath = path.join(distDir, rel);
+  if (!fs.existsSync(cssPath)) {
+    throw new Error(`Referenced CSS asset missing: ${cssPath}`);
+  }
+  const css = fs.readFileSync(cssPath, 'utf8').replace(/<\/style/gi, '<\\/style');
+  return `<style>${css}</style>`;
+});
+
+// Inline module script bundles cleanly (also supports href appearing before rel edge-case above)
+html = html.replace(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*rel=["']stylesheet["'][^>]*\/?>/gi, (full, href) => {
+  if (/^https?:\/\//i.test(href)) return full;
+  const rel = href.replace(/^\//, '');
+  const cssPath = path.join(distDir, rel);
+  if (!fs.existsSync(cssPath)) return full;
+  const css = fs.readFileSync(cssPath, 'utf8').replace(/<\/style/gi, '<\\/style');
+  return `<style>${css}</style>`;
+});
+
+html = html.replace(/<script\b[^>]*type=["']module["'][^>]*src=["']([^"']+)["'][^>]*><\/script>/gi, (full, src) => {
+  if (/^https?:\/\//i.test(src)) return full;
+  const rel = src.replace(/^\//, '');
+  const jsPath = path.join(distDir, rel);
+  if (!fs.existsSync(jsPath)) {
+    throw new Error(`Referenced JS asset missing: ${jsPath}`);
+  }
+  const js = fs.readFileSync(jsPath, 'utf8').replace(/<\/script/gi, '<\\/script');
+  return `<script type="module">${js}</script>`;
+});
+
+// Remove any leftover Vite favicon/modulepreload links pointing to relative dist files
+html = html.replace(/<link\b[^>]*rel=["']modulepreload["'][^>]*\/?>/gi, '');
+
+fs.writeFileSync(outPath, html, 'utf8');
+const stats = fs.statSync(outPath);
+console.log(`[RNIS offline build] Wrote ${outPath} (${(stats.size / 1024).toFixed(1)} KB)`);
+
+const ok = checkOfflineFile(outPath);
+if (!ok) {
+  process.exit(1);
+}

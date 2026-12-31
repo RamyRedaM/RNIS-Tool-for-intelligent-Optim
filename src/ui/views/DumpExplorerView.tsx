@@ -1,0 +1,117 @@
+import React, { useMemo, useState } from 'react';
+import type { ProjectState } from '../../model/types';
+
+interface DumpExplorerViewProps {
+  project: ProjectState;
+  onVerifyParam: (field: string) => void;
+}
+
+export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onVerifyParam }) => {
+  const [tab, setTab] = useState<'objects' | 'resolver'>('resolver');
+  const classes = useMemo(() => [...new Set(project.mos.map(m => m.class))].sort(), [project.mos]);
+  const [selectedClass, setSelectedClass] = useState<string>(classes[0] || '');
+  const activeClass = selectedClass && classes.includes(selectedClass) ? selectedClass : (classes[0] || '');
+
+  const classMos = useMemo(
+    () => project.mos.filter(m => m.class === activeClass).slice(0, 120),
+    [project.mos, activeClass]
+  );
+
+  return (
+    <div className="p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Dump Explorer &amp; Parameter Resolver</h1>
+          <div className="text-xs text-slate-500 tabular-nums">{project.dumps.length} dump(s) · {project.mos.length.toLocaleString()} managed objects loaded</div>
+        </div>
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded">
+          <button onClick={() => setTab('resolver')} className={`px-3 py-1 text-xs rounded ${tab === 'resolver' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>Parameter Resolver</button>
+          <button onClick={() => setTab('objects')} className={`px-3 py-1 text-xs rounded ${tab === 'objects' ? 'bg-white dark:bg-slate-900 font-medium shadow-sm' : 'text-slate-500'}`}>Object Classes ({classes.length})</button>
+        </div>
+      </div>
+
+      {project.mos.length === 0 ? (
+        <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded text-sm text-slate-500">
+          No RAML dump objects loaded. Import a Nokia RAML XML/GZ/ZIP dump or load a demo network.
+        </div>
+      ) : tab === 'resolver' ? (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Canonical Field</th>
+                <th className="px-3 py-2 text-left font-medium">Source Class.Param</th>
+                <th className="px-3 py-2 text-right font-medium">Coverage</th>
+                <th className="px-3 py-2 text-left font-medium">Sample Raw → Eng</th>
+                <th className="px-3 py-2 text-left font-medium">Conf</th>
+                <th className="px-3 py-2 text-left font-medium">Note</th>
+                <th className="px-3 py-2 text-right font-medium">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
+              {project.paramResolver.map(p => (
+                <tr key={p.field}>
+                  <td className="px-3 py-2 font-mono font-medium">{p.field}</td>
+                  <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-400">{p.selectedClass}.{p.selectedParam}</td>
+                  <td className="px-3 py-2 text-right">{p.coverageCount} / {p.totalCells}</td>
+                  <td className="px-3 py-2 font-mono text-[11px]">
+                    {p.sampleRaw.length ? `${p.sampleRaw[0]} → ${p.sampleConverted[0]}` : '-'}
+                  </td>
+                  <td className={`px-3 py-2 font-semibold ${p.confidence === 'A' ? 'text-emerald-600' : p.confidence === 'B' ? 'text-blue-600' : 'text-amber-600'}`}>
+                    {p.confidence}{p.confidence === 'C' ? ' (VERIFY)' : ''}
+                  </td>
+                  <td className="px-3 py-2 text-[11px] text-slate-500 max-w-xs truncate" title={p.note}>{p.note}</td>
+                  <td className="px-3 py-2 text-right">
+                    {p.userVerified ? (
+                      <span className="text-emerald-600 text-[11px]">Verified</span>
+                    ) : (
+                      <button onClick={() => onVerifyParam(p.field)} className="text-[11px] text-[var(--rnis-accent)] hover:underline">Mark verified</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded p-2 space-y-0.5 max-h-[520px] overflow-y-auto">
+            {classes.map(cls => {
+              const cnt = project.mos.filter(m => m.class === cls).length;
+              return (
+                <button
+                  key={cls}
+                  onClick={() => setSelectedClass(cls)}
+                  className={`w-full px-2.5 py-1.5 rounded text-xs flex justify-between ${activeClass === cls ? 'bg-slate-200 dark:bg-slate-800 font-semibold' : 'hover:bg-slate-100 dark:hover:bg-slate-800/50'}`}
+                >
+                  <span className="font-mono">{cls}</span>
+                  <span className="tabular-nums text-slate-500">{cnt}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="lg:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-auto max-h-[520px]">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-500 sticky top-0">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">DistName</th>
+                  <th className="px-3 py-2 text-left font-medium">Parameters</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {classMos.map(m => (
+                  <tr key={m.dn}>
+                    <td className="px-3 py-2 font-mono text-[11px] whitespace-nowrap">{m.dn}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                      {Object.entries(m.params).map(([k, v]) => `${k}=${v}`).join(' · ')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

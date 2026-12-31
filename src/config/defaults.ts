@@ -1,0 +1,418 @@
+/**
+ * All editable RNIS configuration tables (Section 4 rule 11).
+ * Thresholds, dictionaries, band tables, synonyms and formulas live in config.
+ */
+
+export interface BandEntryLte {
+  band: string;
+  fDlLow: number;
+  nOffsDl: number;
+  nDlMin: number;
+  nDlMax: number;
+  fUlLow: number;
+  nOffsUl: number;
+  allowedBwMHz: number[];
+  duplex: 'FDD' | 'TDD';
+  source: string;
+  verified: boolean;
+}
+
+export interface BandEntryNr {
+  band: string;
+  dlArfcnMin: number;
+  dlArfcnMax: number;
+  dlSteps: number[];
+  ssbScsKHz: number[];
+  gscnMin: number;
+  gscnMax: number;
+  gscnSteps: number[];
+  fDlLow: number;
+  fDlHigh: number;
+  duplex: 'FDD' | 'TDD';
+  allowedBwMHz: number[];
+  source: string;
+  verified: boolean;
+}
+
+export interface BandEntryUmts {
+  band: string;
+  uarfcnDlMin: number;
+  uarfcnDlMax: number;
+  fDlLow: number;
+  source: string;
+  verified: boolean;
+}
+
+export interface KpiCatalogEntry {
+  id: string;
+  name: string;
+  tech: '2G' | '3G' | '4G' | '5G';
+  family: string;
+  formula: string;
+  numerator: string;
+  denominator: string;
+  vendorBinding: string;
+  unit: '%' | 'Mbps' | 'dBm' | 'ms' | 'count' | 'ratio';
+  direction: 'higher_better' | 'lower_better';
+  good: number;
+  warning: number;
+  bad: number;
+  critical: number;
+  minSamples: number;
+  weight: number;
+  aggregation: 'ratio_from_counters' | 'weighted_mean' | 'mean' | 'p95';
+  reference: string;
+  thresholdSource: string;
+}
+
+export interface ParamDictCandidate {
+  class: string;
+  param: string;
+  scale: number;
+  offset: number;
+  enumMap?: Record<string, string> | null;
+  confidence: 'A' | 'B' | 'C';
+  note: string;
+}
+
+export interface ParamDictEntry {
+  field: string;
+  label: string;
+  tech: 'common' | '3G' | '4G' | '5G';
+  candidates: ParamDictCandidate[];
+  releaseFrom: string | null;
+  releaseTo: string | null;
+  userVerified: boolean;
+  plausibleMin?: number;
+  plausibleMax?: number;
+}
+
+export interface RnisConfig {
+  version: string;
+  countryBounds: {
+    name: string;
+    latMin: number;
+    latMax: number;
+    lonMin: number;
+    lonMax: number;
+  };
+  azimuthDeclinationDeg: number;
+  defaultTimeZone: string;
+  viewerLimits: {
+    webSafeMaxFeatures: number;
+    proWarningFeatures: number;
+  };
+  bands: {
+    lte: BandEntryLte[];
+    nr: BandEntryNr[];
+    umts: BandEntryUmts[];
+  };
+  synonyms: Record<string, string[]>;
+  paramDictionaryNokia: ParamDictEntry[];
+  kpiCatalog: KpiCatalogEntry[];
+  ruleParams: {
+    maxNeighborDistanceKm: number;
+    indoorNeighborDistanceKm: number;
+    isdMultiplier: number;
+    overshootTaIsdRatio: number;
+    farRelationKmUrban: number;
+    farRelationKmRural: number;
+    maxRelationsLte: number;
+    maxRelationsNr: number;
+    maxRelationsUmts: number;
+    tiltToleranceDeg: number;
+    azimuthDeviationEndcDeg: number;
+    a3EffectiveMinDb: number;
+    a3EffectiveMaxDb: number;
+    b1MinDbm: number;
+    b1MaxDbm: number;
+    prachGuardSamples: number;
+    prachDelaySpreadUs: number;
+    clusterMinSites: number;
+    clusterDegradedShare: number;
+    layerWideShare: number;
+    layerWideMinClusters: number;
+    relativeDropPct: number;
+    robustZThreshold: number;
+    persistenceMinN: number;
+    persistenceWindowM: number;
+  };
+  diagnosticPatterns: {
+    id: string;
+    kpiPattern: string;
+    lookFor: string[];
+    relatedRules: string[];
+  }[];
+  ui: {
+    accentColor: string;
+    defaultPalette: 'traffic' | 'colorblind' | 'sequential' | 'diverging';
+    defaultRadiusMode: 'adaptive' | 'urban' | 'suburban' | 'rural';
+  };
+}
+
+export const DEFAULT_BAND_TABLES: RnisConfig['bands'] = {
+  lte: [
+    { band: 'B1', fDlLow: 2110, nOffsDl: 0, nDlMin: 0, nDlMax: 599, fUlLow: 1920, nOffsUl: 18000, allowedBwMHz: [5, 10, 15, 20], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B3', fDlLow: 1805, nOffsDl: 1200, nDlMin: 1200, nDlMax: 1949, fUlLow: 1710, nOffsUl: 19200, allowedBwMHz: [1.4, 3, 5, 10, 15, 20], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B7', fDlLow: 2620, nOffsDl: 2750, nDlMin: 2750, nDlMax: 3449, fUlLow: 2500, nOffsUl: 20750, allowedBwMHz: [5, 10, 15, 20], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B8', fDlLow: 925, nOffsDl: 3450, nDlMin: 3450, nDlMax: 3799, fUlLow: 880, nOffsUl: 21450, allowedBwMHz: [1.4, 3, 5, 10], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B20', fDlLow: 791, nOffsDl: 6150, nDlMin: 6150, nDlMax: 6449, fUlLow: 832, nOffsUl: 24150, allowedBwMHz: [5, 10, 15, 20], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B28', fDlLow: 758, nOffsDl: 9210, nDlMin: 9210, nDlMax: 9659, fUlLow: 703, nOffsUl: 27210, allowedBwMHz: [3, 5, 10, 15, 20], duplex: 'FDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B38', fDlLow: 2570, nOffsDl: 37750, nDlMin: 37750, nDlMax: 38249, fUlLow: 2570, nOffsUl: 37750, allowedBwMHz: [5, 10, 15, 20], duplex: 'TDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B40', fDlLow: 2300, nOffsDl: 38650, nDlMin: 38650, nDlMax: 39649, fUlLow: 2300, nOffsUl: 38650, allowedBwMHz: [5, 10, 15, 20], duplex: 'TDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B41', fDlLow: 2496, nOffsDl: 39650, nDlMin: 39650, nDlMax: 41589, fUlLow: 2496, nOffsUl: 39650, allowedBwMHz: [5, 10, 15, 20], duplex: 'TDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+    { band: 'B42', fDlLow: 3400, nOffsDl: 41590, nDlMin: 41590, nDlMax: 43589, fUlLow: 3400, nOffsUl: 41590, allowedBwMHz: [5, 10, 15, 20], duplex: 'TDD', source: 'TS 36.101 Table 5.7.3-1 (seed)', verified: true },
+  ],
+  nr: [
+    { band: 'n1', dlArfcnMin: 422000, dlArfcnMax: 434000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 5279, gscnMax: 5419, gscnSteps: [1], fDlLow: 2110, fDlHigh: 2170, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n3', dlArfcnMin: 361000, dlArfcnMax: 376000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 4517, gscnMax: 4693, gscnSteps: [1], fDlLow: 1805, fDlHigh: 1880, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n7', dlArfcnMin: 524000, dlArfcnMax: 538000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 6554, gscnMax: 6718, gscnSteps: [1], fDlLow: 2620, fDlHigh: 2690, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 40, 50], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n8', dlArfcnMin: 185000, dlArfcnMax: 192000, dlSteps: [20], ssbScsKHz: [15], gscnMin: 2318, gscnMax: 2395, gscnSteps: [1], fDlLow: 925, fDlHigh: 960, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30, 35], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n20', dlArfcnMin: 158200, dlArfcnMax: 164200, dlSteps: [20], ssbScsKHz: [15], gscnMin: 1982, gscnMax: 2047, gscnSteps: [1], fDlLow: 791, fDlHigh: 821, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n28', dlArfcnMin: 151600, dlArfcnMax: 160600, dlSteps: [20], ssbScsKHz: [15], gscnMin: 1901, gscnMax: 2002, gscnSteps: [1], fDlLow: 758, fDlHigh: 803, duplex: 'FDD', allowedBwMHz: [5, 10, 15, 20, 25, 30], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n40', dlArfcnMin: 460000, dlArfcnMax: 480000, dlSteps: [20], ssbScsKHz: [30], gscnMin: 5762, gscnMax: 5989, gscnSteps: [1], fDlLow: 2300, fDlHigh: 2400, duplex: 'TDD', allowedBwMHz: [20, 30, 40, 50, 60, 80, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n41', dlArfcnMin: 499200, dlArfcnMax: 537999, dlSteps: [3, 6], ssbScsKHz: [15, 30], gscnMin: 6246, gscnMax: 6717, gscnSteps: [3], fDlLow: 2496, fDlHigh: 2690, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n77', dlArfcnMin: 620000, dlArfcnMax: 680000, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8329, gscnSteps: [1], fDlLow: 3300, fDlHigh: 4200, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n78', dlArfcnMin: 620000, dlArfcnMax: 653333, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 7711, gscnMax: 8051, gscnSteps: [1], fDlLow: 3300, fDlHigh: 3800, duplex: 'TDD', allowedBwMHz: [10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100], source: 'TS 38.101-1 (seed)', verified: true },
+    { band: 'n79', dlArfcnMin: 693334, dlArfcnMax: 733333, dlSteps: [1, 2], ssbScsKHz: [30], gscnMin: 8480, gscnMax: 8880, gscnSteps: [16], fDlLow: 4400, fDlHigh: 5000, duplex: 'TDD', allowedBwMHz: [40, 50, 60, 80, 100], source: 'VERIFY against TS 38.104', verified: false },
+  ],
+  umts: [
+    { band: 'U2100', uarfcnDlMin: 10562, uarfcnDlMax: 10838, fDlLow: 2110, source: 'TS 25.104 (seed)', verified: true },
+    { band: 'U900', uarfcnDlMin: 2937, uarfcnDlMax: 3088, fDlLow: 925, source: 'TS 25.104 (seed)', verified: true },
+  ],
+};
+
+/** At least 15 synonyms per key canonical field (Section 9.1) */
+export const DEFAULT_SYNONYMS: Record<string, string[]> = {
+  siteCode: ['site_id', 'siteid', 'site_code', 'sitecode', 'site', 'station_id', 'node_id', 'physical_site', 'tower_id', 'bts_site_id', 'site_ref', 'loc_id', 'location_id', 'st_id', 'siteno', 'site_no'],
+  siteName: ['site_name', 'sitename', 'station_name', 'location_name', 'node_name', 'tower_name', 'site_desc', 'site_title', 'loc_name', 'desc', 'name_site', 'bts_name', 'site_alias', 'area_name_site', 'label_site'],
+  mrbtsId: ['mrbts', 'mrbts_id', 'mrbtsid', 'mr_bts', 'sran_id', 'sbts_id', 'ne_id', 'nokia_mrbts', 'mrbts_no', 'bts_id', 'controller_node', 'nodeb_mrbts', 'parent_bts', 'mrbts_key', 'bts_ref'],
+  wbtsId: ['wbts', 'wbts_id', 'wbtsid', 'rnc_wbts', 'wcdma_bts', 'umts_bts_id', 'nodeb_id', 'nb_id', 'legacy_bts', 'wbts_no', '3g_bts_id', 'rnc_node_id', 'utran_node', 'wbts_ref', 'bts3g'],
+  cellName: ['cell_name', 'cellname', 'cell', 'cell_label', 'sector_name', 'lncel_name', 'nrcel_name', 'wcel_name', 'eu_cell', 'nr_cell', 'c_name', 'cname', 'eutran_cell', 'object_name', 'ln_cell_name'],
+  localCellId: ['lcrid', 'lcr_id', 'local_cell_id', 'localcellid', 'cell_id', 'cellid', 'cid', 'ci', 'cell_no', 'lncel_id', 'nr_cell_id', 'cell_index', 'sector_cell_id', 'eutracelid', 'cell_num'],
+  lat: ['latitude', 'lat', 'site_lat', 'lat_deg', 'y_coord', 'northing_deg', 'gps_lat', 'wgs84_lat', 'pos_lat', 'coord_lat', 'phi', 'lat_dec', 'lat_dd', 'site_latitude', 'geo_lat'],
+  lon: ['longitude', 'lon', 'long', 'lng', 'site_lon', 'site_long', 'lon_deg', 'x_coord', 'easting_deg', 'gps_lon', 'wgs84_lon', 'pos_lon', 'coord_lon', 'lambda', 'geo_lon', 'long_dd'],
+  azimuthDeg: ['azimuth', 'az', 'azi', 'azm', 'azim', 'bearing', 'dir', 'direction', 'heading', 'sector_az', 'ant_az', 'antenna_azimuth', 'az_deg', 'azm_deg', 'orientation', 'pointing'],
+  mechTiltDeg: ['mech_tilt', 'mtilt', 'm_tilt', 'mechanical_tilt', 'mech_dt', 'm_dt', 'manual_tilt', 'bracket_tilt', 'tilt_mech', 'physical_tilt', 'ant_mtilt', 'downtilt_mech', 'tilt_m', 'm_downtilt', 'mech'],
+  elecTiltDeg: ['elec_tilt', 'etilt', 'e_tilt', 'electrical_tilt', 'ret_tilt', 'ret', 'remote_tilt', 'e_dt', 'elec_dt', 'tilt_elec', 'ant_etilt', 'downtilt_elec', 'tilt_e', 'e_downtilt', 'ret_angle'],
+  totalTiltDeg: ['total_tilt', 'ttilt', 't_tilt', 'tot_tilt', 'combined_tilt', 'tilt', 'downtilt', 'ant_tilt', 'overall_tilt', 'tilt_deg', 'dt', 'sum_tilt', 'eff_tilt', 'effective_tilt', 'total_dt'],
+  heightAglM: ['height', 'ant_height', 'antenna_height', 'agl', 'height_agl', 'ht', 'h_agl', 'ant_ht', 'height_m', 'tower_ht', 'rad_center', 'rc_height', 'antenna_agl', 'elev_agl', 'ht_m', 'ant_elev'],
+  antennaModel: ['antenna', 'ant_model', 'antenna_model', 'ant_type', 'antenna_type', 'model', 'panel_model', 'ant_code', 'ant_part', 'antenna_desc', 'rad_model', 'antenna_name', 'ant_vendor_model', 'panel', 'ant_spec'],
+  beamwidthDeg: ['beamwidth', 'bw_h', 'h_bw', 'hbw', 'horiz_bw', 'horizontal_beamwidth', 'ant_bw', 'sector_bw', 'beam_width', 'hpbw', 'azimuth_bw', 'bw_deg', 'ant_hbw', 'beam_deg', 'opening_angle'],
+  band: ['band', 'freq_band', 'frequency_band', 'lte_band', 'nr_band', 'umts_band', 'layer', 'carrier', 'spectrum', 'rf_band', 'op_band', 'band_name', 'freq_layer', 'carrier_band', 'band_id'],
+  carrierLabel: ['carrier_label', 'carrier', 'layer', 'freq_layer', 'band_layer', 'carrier_name', 'f_layer', 'cell_layer', 'channel_label', 'sector_carrier', 'carrier_code', 'rf_layer', 'band_carrier', 'l_name', 'c_layer'],
+  pci: ['pci', 'phys_cell_id', 'phycellid', 'physical_cell_id', 'nr_pci', 'lte_pci', 'psc', 'priscrcode', 'scrambling_code', 'cell_pci', 'phys_id', 'phy_id', 'pc_id', 'primary_sc', 'sc_code'],
+  earfcnDl: ['earfcn', 'earfcn_dl', 'dl_earfcn', 'arfcn', 'nrarfcn', 'nr_arfcn', 'uarfcn', 'uarfcn_dl', 'dl_arfcn', 'freq_ch', 'channel', 'dl_channel', 'carrier_freq', 'rf_channel', 'dl_earfcn_nr'],
+  tac: ['tac', 'tracking_area', 'tracking_area_code', 'fivegs_tac', '5gs_tac', 'lac', 'location_area', 'ta_code', 'tac_id', 'lac_id', 'area_tac', 'lte_tac', 'nr_tac', 'ta_id', 'zone_tac'],
+  rsi: ['rsi', 'root_seq', 'root_sequence', 'rootseqindex', 'prach_rsi', 'root_seq_idx', 'prach_root', 'seq_index', 'r_seq', 'prach_root_idx', 'root_index', 'rs_idx', 'nr_rsi', 'lte_rsi', 'prach_sequence'],
+  zczc: ['zczc', 'prach_cs', 'prachcs', 'cyclic_shift', 'ncs_index', 'zero_corr_zone', 'zcz_config', 'prach_zcz', 'cs_config', 'zcz', 'ncs_cfg', 'cyclic_idx', 'prach_cs_idx', 'zero_correlation', 'cs_idx'],
+  region: ['region', 'area', 'province', 'state', 'zone', 'territory', 'geo_region', 'emirate', 'governorate', 'district', 'market', 'sector_region', 'reg', 'reg_name', 'admin_area'],
+  cluster: ['cluster', 'cl', 'cl_name', 'cluster_id', 'cluster_name', 'sub_region', 'subregion', 'group', 'opt_cluster', 'rf_cluster', 'net_cluster', 'area_cluster', 'c_cluster', 'site_cluster', 'cell_cluster'],
+  city: ['city', 'town', 'municipality', 'locality', 'urban_area', 'city_name', 'suburb', 'metro', 'place', 'settlement', 'county', 'location_city', 'site_city', 'geo_city', 'town_name'],
+  siteType: ['site_type', 'sitetype', 'cell_type', 'type', 'category', 'macro_micro', 'deployment', 'env', 'environment', 'morphology', 'clutter', 'class_site', 'site_class', 'infra_type', 'build_type'],
+  sectorId: ['sector_id', 'sectorid', 'sector', 'sec_id', 'sec', 'sec_no', 'sector_no', 'sector_num', 's_id', 'sector_code', 'ant_sector', 'sector_index', 'sec_idx', 'face', 'branch'],
+  dlBwMHz: ['bw', 'bandwidth', 'dl_bw', 'ch_bw', 'channel_bw', 'dlchbw', 'bw_mhz', 'bandwidth_mhz', 'carrier_bw', 'chbw', 'dl_bandwidth', 'rf_bw', 'mhz', 'cell_bw', 'width_mhz'],
+  adminState: ['admin_state', 'adminstate', 'state', 'status', 'cell_status', 'operational_status', 'locked_unlocked', 'adm_state', 'lock_state', 'enabled', 'active_flag', 'site_status', 'cell_state', 'on_air', 'service_state'],
+  tech: ['tech', 'technology', 'rat', 'system', 'network_type', 'generation', 'gen', 'air_interface', 'ran_tech', 'radio_tech', 'mode', 'nw_tech', 'cell_tech', 'tech_type', 'std'],
+  enbId: ['enb_id', 'enbid', 'enodeb_id', 'enodebid', 'lnbts_id', 'lnbts', 'macro_enb', 'lte_node_id', 'enb', 'e_nb_id', 'nb4g_id', 'bts4g_id', 'lte_enb', 'enb_no', 'enb_key'],
+  gnbId: ['gnb_id', 'gnbid', 'gnodeb_id', 'gnodebid', 'nrbts_id', 'nrbts', 'nr_node_id', 'gnb', 'g_nb_id', 'nb5g_id', 'bts5g_id', 'nr_gnb', 'gnb_no', 'gnb_key', '5g_node_id'],
+  rncId: ['rnc_id', 'rncid', 'rnc', 'controller_id', 'bsc_rnc', 'rnc_no', 'umts_rnc', '3g_rnc', 'rnc_code', 'rnc_ref', 'utran_rnc', 'rnc_key', 'parent_rnc', 'ctrl_id', 'rnc_num'],
+  pMaxDbm: ['pmax', 'p_max', 'tx_power', 'power', 'max_power', 'cell_power', 'rs_power', 'power_dbm', 'tx_pwr', 'pwr_dbm', 'dl_power', 'max_tx_pwr', 'eirp', 'cpich_pwr', 'ref_power'],
+  time: ['time', 'timestamp', 'datetime', 'date_time', 'period_start', 'period_start_time', 'hour', 'date', 'ts', 'start_time', 'interval', 'begintime', 'sample_time', 'log_time', 'day'],
+};
+
+export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
+  {
+    field: 'lte.pci', label: 'LTE PCI', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 503,
+    candidates: [{ class: 'LNCEL', param: 'phyCellId', scale: 1, offset: 0, confidence: 'B', note: 'Physical cell ID (0–503).' }],
+  },
+  {
+    field: 'lte.localCellId', label: 'LTE Local Cell ID', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 255,
+    candidates: [
+      { class: 'LNCEL', param: 'lcrId', scale: 1, offset: 0, confidence: 'B', note: 'Preferred local cell ID; LNCEL-x DN instance may differ.' },
+      { class: 'LNCEL', param: 'eutraCelId', scale: 1, offset: 0, confidence: 'C', note: 'Fallback cell identity.' },
+    ],
+  },
+  {
+    field: 'lte.tac', label: 'LTE TAC', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 65535,
+    candidates: [{ class: 'LNCEL', param: 'tac', scale: 1, offset: 0, confidence: 'B', note: 'Tracking area code.' }],
+  },
+  {
+    field: 'lte.earfcnDl', label: 'LTE DL EARFCN', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 65535,
+    candidates: [
+      { class: 'LNCEL_FDD', param: 'earfcnDL', scale: 1, offset: 0, confidence: 'B', note: 'FDD downlink EARFCN.' },
+      { class: 'LNCEL_TDD', param: 'earfcn', scale: 1, offset: 0, confidence: 'B', note: 'TDD EARFCN.' },
+      { class: 'LNCEL', param: 'earfcnDL', scale: 1, offset: 0, confidence: 'C', note: 'Older release location.' },
+    ],
+  },
+  {
+    field: 'lte.dlBwMHz', label: 'LTE DL Bandwidth (MHz)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 1.4, plausibleMax: 20,
+    candidates: [
+      { class: 'LNCEL_FDD', param: 'dlChBw', scale: 0.1, offset: 0, confidence: 'B', note: 'Stored in 0.1 MHz units (200 = 20 MHz).' },
+      { class: 'LNCEL_TDD', param: 'chBw', scale: 0.1, offset: 0, confidence: 'B', note: 'Stored in 0.1 MHz units.' },
+    ],
+  },
+  {
+    field: 'lte.rsi', label: 'LTE PRACH RSI', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 837,
+    candidates: [
+      { class: 'LNCEL_FDD', param: 'rootSeqIndex', scale: 1, offset: 0, confidence: 'B', note: 'Logical root sequence index.' },
+      { class: 'LNCEL_TDD', param: 'rootSeqIndex', scale: 1, offset: 0, confidence: 'C', note: 'TDD PRACH root sequence index.' },
+      { class: 'LNCEL', param: 'rootSeqIndex', scale: 1, offset: 0, confidence: 'C', note: 'Older release location.' },
+    ],
+  },
+  {
+    field: 'lte.zczc', label: 'LTE PRACH CS Index (Ncs)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 15,
+    candidates: [
+      { class: 'LNCEL_FDD', param: 'prachCS', scale: 1, offset: 0, confidence: 'C', note: 'Configuration index (0–15), not Ncs. Convert via TS 36.211 table.' },
+      { class: 'LNCEL_TDD', param: 'prachCS', scale: 1, offset: 0, confidence: 'C', note: 'Verify on target release.' },
+    ],
+  },
+  {
+    field: 'lte.prachConfigIndex', label: 'LTE PRACH Config Index', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 63,
+    candidates: [{ class: 'LNCEL_FDD', param: 'prachConfIndex', scale: 1, offset: 0, confidence: 'C', note: 'Needed to judge real PRACH time overlap.' }],
+  },
+  {
+    field: 'lte.prachFreqOffset', label: 'LTE PRACH Freq Offset', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 94,
+    candidates: [{ class: 'LNCEL_FDD', param: 'prachFreqOff', scale: 1, offset: 0, confidence: 'C', note: 'Needed to judge real PRACH frequency overlap.' }],
+  },
+  {
+    field: 'lte.pMaxDbm', label: 'LTE pMax (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 60,
+    candidates: [{ class: 'LNCEL', param: 'pMax', scale: 0.1, offset: 0, confidence: 'B', note: 'Check scale (0.1 dB is common: 430 = 43.0 dBm).' }],
+  },
+  {
+    field: 'lte.a1ThresholdDbm', label: 'LTE A1 Stop (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44,
+    candidates: [{ class: 'LNCEL', param: 'threshold1', scale: 1, offset: -140, confidence: 'C', note: 'Stored relative to -140 dBm (e.g. 21 = -119 dBm). VERIFY.' }],
+  },
+  {
+    field: 'lte.a2ThresholdDbm', label: 'LTE A2 Start (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44,
+    candidates: [{ class: 'LNCEL', param: 'threshold2InterFreq', scale: 1, offset: -140, confidence: 'C', note: 'Stored relative to -140 dBm. VERIFY.' }],
+  },
+  {
+    field: 'nr.pci', label: 'NR PCI', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 1007,
+    candidates: [{ class: 'NRCELL', param: 'physCellId', scale: 1, offset: 0, confidence: 'B', note: 'NR physical cell ID (0–1007).' }],
+  },
+  {
+    field: 'nr.arfcnDl', label: 'NR DL ARFCN', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 3279165,
+    candidates: [
+      { class: 'NRCELL', param: 'nrarfcn', scale: 1, offset: 0, confidence: 'B', note: 'TDD NR-ARFCN.' },
+      { class: 'NRCELL', param: 'nrarfcnDl', scale: 1, offset: 0, confidence: 'C', note: 'FDD downlink NR-ARFCN.' },
+    ],
+  },
+  {
+    field: 'nr.bwMHz', label: 'NR Bandwidth (MHz)', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 5, plausibleMax: 400,
+    candidates: [{ class: 'NRCELL', param: 'chBw', scale: 1, offset: 0, confidence: 'C', note: 'Verify enum or MHz encoding on target release.' }],
+  },
+  {
+    field: 'nr.gscn', label: 'NR SSB GSCN', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 2, plausibleMax: 26639,
+    candidates: [{ class: 'NRCELL', param: 'gscn', scale: 1, offset: 0, confidence: 'C', note: 'Special value may indicate auto-selection; rules skip if auto.' }],
+  },
+  {
+    field: 'nr.rsi', label: 'NR PRACH RSI', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 837,
+    candidates: [{ class: 'NRCELL', param: 'prachRootSequenceIndex', scale: 1, offset: 0, confidence: 'C', note: 'Range depends on preamble sequence length.' }],
+  },
+  {
+    field: 'nr.tac', label: 'NR 5GS TAC', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 16777215,
+    candidates: [
+      { class: 'NRCELL', param: 'fiveGsTac', scale: 1, offset: 0, confidence: 'C', note: 'Direct 5GS TAC if present.' },
+      { class: 'NRCELL', param: 'trackingAreaDN', scale: 1, offset: 0, confidence: 'C', note: 'DN reference to tracking area MO (resolved automatically).' },
+    ],
+  },
+  {
+    field: 'nr.ssbPeriodMs', label: 'NR SSB Period (ms)', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 5, plausibleMax: 160,
+    candidates: [{ class: 'NRCELLGRP', param: 'ssBurstSetPeriod', scale: 1, offset: 0, confidence: 'C', note: 'Located on NRCELLGRP; requires cell-to-group link.' }],
+  },
+  {
+    field: 'umts.psc', label: 'UMTS PSC', tech: '3G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 511,
+    candidates: [{ class: 'WCEL', param: 'PriScrCode', scale: 1, offset: 0, confidence: 'B', note: 'Primary scrambling code (0–511).' }],
+  },
+  {
+    field: 'umts.uarfcnDl', label: 'UMTS UARFCN DL', tech: '3G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 16383,
+    candidates: [{ class: 'WCEL', param: 'UARFCN', scale: 1, offset: 0, confidence: 'B', note: 'Capitalisation varies across exports.' }],
+  },
+  {
+    field: 'umts.lac', label: 'UMTS LAC', tech: '3G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 65535,
+    candidates: [{ class: 'WCEL', param: 'LAC', scale: 1, offset: 0, confidence: 'B', note: 'Location area code.' }],
+  },
+  {
+    field: 'common.retTilt', label: 'RET Electrical Tilt (deg)', tech: 'common', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -5, plausibleMax: 20,
+    candidates: [{ class: 'RETU', param: 'angle', scale: 0.1, offset: 0, confidence: 'C', note: 'Often stored in 0.1 degree units. VERIFY.' }],
+  },
+];
+
+export const DEFAULT_KPI_CATALOG: KpiCatalogEntry[] = [
+  { id: 'LTE_RRC_SR', name: 'LTE RRC Setup SR', tech: '4G', family: 'Accessibility', formula: '100 * DIV(RRC.ConnEstabSucc, RRC.ConnEstabAtt)', numerator: 'RRC.ConnEstabSucc', denominator: 'RRC.ConnEstabAtt', vendorBinding: '', unit: '%', direction: 'higher_better', good: 99.5, warning: 98.5, bad: 98.5, critical: 95.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 32.425 / TS 32.450', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_ERAB_SR', name: 'LTE E-RAB Setup SR', tech: '4G', family: 'Accessibility', formula: '100 * DIV(ERAB.EstabInitSuccNbr, ERAB.EstabInitAttNbr)', numerator: 'ERAB.EstabInitSuccNbr', denominator: 'ERAB.EstabInitAttNbr', vendorBinding: '', unit: '%', direction: 'higher_better', good: 99.5, warning: 98.5, bad: 98.5, critical: 95.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 32.425 / TS 32.450', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_S1_SR', name: 'LTE S1 Signalling SR', tech: '4G', family: 'Accessibility', formula: '100 * DIV(S1SIG.ConnEstabSucc, S1SIG.ConnEstabAtt)', numerator: 'S1SIG.ConnEstabSucc', denominator: 'S1SIG.ConnEstabAtt', vendorBinding: '', unit: '%', direction: 'higher_better', good: 99.5, warning: 98.5, bad: 98.5, critical: 95.0, minSamples: 100, weight: 2, aggregation: 'ratio_from_counters', reference: 'TS 32.425', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_ERAB_DROP', name: 'LTE E-RAB Drop Rate', tech: '4G', family: 'Retainability', formula: '100 * DIV(ERAB.RelAbnormalEnb, ERAB.RelTot)', numerator: 'ERAB.RelAbnormalEnb', denominator: 'ERAB.RelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.3, warning: 1.0, bad: 1.0, critical: 3.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 32.425 / TS 32.450', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_HOSR', name: 'LTE Intra-Freq HOSR', tech: '4G', family: 'Mobility', formula: '100 * DIV(HO.IntraFreqOutSucc, HO.IntraFreqOutAtt)', numerator: 'HO.IntraFreqOutSucc', denominator: 'HO.IntraFreqOutAtt', vendorBinding: '', unit: '%', direction: 'higher_better', good: 98.5, warning: 97.0, bad: 97.0, critical: 92.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 32.425', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_PRB_DL', name: 'LTE DL PRB Utilisation', tech: '4G', family: 'Capacity', formula: 'RRU.PrbTotDl', numerator: '', denominator: '', vendorBinding: '', unit: '%', direction: 'lower_better', good: 70, warning: 85, bad: 85, critical: 95, minSamples: 0, weight: 1, aggregation: 'mean', reference: 'TS 32.425', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'LTE_AVAIL', name: 'LTE Cell Availability', tech: '4G', family: 'Availability', formula: 'CELL.AvailPct', numerator: '', denominator: '', vendorBinding: '', unit: '%', direction: 'higher_better', good: 99.9, warning: 99.0, bad: 99.0, critical: 95.0, minSamples: 0, weight: 2, aggregation: 'mean', reference: 'TS 32.425', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'NR_SGNB_ADD_SR', name: 'NR SgNB Addition SR', tech: '5G', family: 'Accessibility', formula: '100 * DIV(SGNB.AddSucc, SGNB.AddAtt)', numerator: 'SGNB.AddSucc', denominator: 'SGNB.AddAtt', vendorBinding: '', unit: '%', direction: 'higher_better', good: 98.5, warning: 97.0, bad: 97.0, critical: 92.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 28.552 / TS 28.554', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'NR_ABNORM_REL', name: 'NR Abnormal Release Rate', tech: '5G', family: 'Retainability', formula: '100 * DIV(NR.RelAbnormal, NR.RelTot)', numerator: 'NR.RelAbnormal', denominator: 'NR.RelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.5, warning: 1.5, bad: 1.5, critical: 4.0, minSamples: 100, weight: 3, aggregation: 'ratio_from_counters', reference: 'TS 28.552', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'NR_PRB_DL', name: 'NR DL PRB Utilisation', tech: '5G', family: 'Capacity', formula: 'RRU.PrbTotDl', numerator: '', denominator: '', vendorBinding: '', unit: '%', direction: 'lower_better', good: 70, warning: 85, bad: 85, critical: 95, minSamples: 0, weight: 1, aggregation: 'mean', reference: 'TS 28.552', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'UMTS_CS_DROP', name: 'UMTS CS Drop Rate', tech: '3G', family: 'Retainability', formula: '100 * DIV(RAB.CsRelAbnormal, RAB.CsRelTot)', numerator: 'RAB.CsRelAbnormal', denominator: 'RAB.CsRelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.5, warning: 1.2, bad: 1.2, critical: 3.0, minSamples: 50, weight: 2, aggregation: 'ratio_from_counters', reference: 'TS 32.405 (VERIFY)', thresholdSource: 'engineering default, not 3GPP' },
+  { id: 'UMTS_PS_DROP', name: 'UMTS PS Drop Rate', tech: '3G', family: 'Retainability', formula: '100 * DIV(RAB.PsRelAbnormal, RAB.PsRelTot)', numerator: 'RAB.PsRelAbnormal', denominator: 'RAB.PsRelTot', vendorBinding: '', unit: '%', direction: 'lower_better', good: 0.8, warning: 2.0, bad: 2.0, critical: 5.0, minSamples: 50, weight: 2, aggregation: 'ratio_from_counters', reference: 'TS 32.405 (VERIFY)', thresholdSource: 'engineering default, not 3GPP' },
+];
+
+export const DEFAULT_CONFIG: RnisConfig = {
+  version: '2.0.0',
+  countryBounds: {
+    name: 'UAE (Default)',
+    latMin: 22.5,
+    latMax: 26.5,
+    lonMin: 51.0,
+    lonMax: 56.5,
+  },
+  azimuthDeclinationDeg: 0,
+  defaultTimeZone: 'Asia/Dubai',
+  viewerLimits: {
+    webSafeMaxFeatures: 10000,
+    proWarningFeatures: 60000,
+  },
+  bands: DEFAULT_BAND_TABLES,
+  synonyms: DEFAULT_SYNONYMS,
+  paramDictionaryNokia: DEFAULT_PARAM_DICTIONARY_NOKIA,
+  kpiCatalog: DEFAULT_KPI_CATALOG,
+  ruleParams: {
+    maxNeighborDistanceKm: 5,
+    indoorNeighborDistanceKm: 0.5,
+    isdMultiplier: 3,
+    overshootTaIsdRatio: 3.0,
+    farRelationKmUrban: 4,
+    farRelationKmRural: 12,
+    maxRelationsLte: 64,
+    maxRelationsNr: 64,
+    maxRelationsUmts: 32,
+    tiltToleranceDeg: 0.5,
+    azimuthDeviationEndcDeg: 30,
+    a3EffectiveMinDb: 1,
+    a3EffectiveMaxDb: 8,
+    b1MinDbm: -120,
+    b1MaxDbm: -95,
+    prachGuardSamples: 2,
+    prachDelaySpreadUs: 5.2,
+    clusterMinSites: 3,
+    clusterDegradedShare: 0.4,
+    layerWideShare: 0.3,
+    layerWideMinClusters: 3,
+    relativeDropPct: 2.0,
+    robustZThreshold: 3.0,
+    persistenceMinN: 3,
+    persistenceWindowM: 7,
+  },
+  diagnosticPatterns: [
+    { id: 'DP1', kpiPattern: 'Low handover success to one target', lookFor: ['PCI confusion', 'Stale external data', 'One-way relation', 'Blocked handover'], relatedRules: ['LTE-PCI-003', 'LTE-NBR-005', 'LTE-NBR-002', 'LTE-NBR-006'] },
+    { id: 'DP2', kpiPattern: 'Low RRC or random access success with normal load', lookFor: ['Root sequence overlap', 'Ncs too small', 'Uplink interference'], relatedRules: ['LTE-RSI-002', 'LTE-RSI-003', 'NR-RSI-002', 'NR-RSI-003'] },
+    { id: 'DP3', kpiPattern: 'Low RRC success with high PRB or user load', lookFor: ['Capacity bottleneck', 'Admission control limits'], relatedRules: [] },
+    { id: 'DP4', kpiPattern: 'High UL noise over several neighbouring sites', lookFor: ['External interference', 'TDD misalignment', 'PIM (if single site/band)'], relatedRules: ['LTE-TDD-001', 'NR-TDD-001', 'NR-TDD-002'] },
+    { id: 'DP5', kpiPattern: 'High drop rate with high timing advance', lookFor: ['Overshooting', 'Missing neighbour'], relatedRules: ['LTE-PHY-001', 'LTE-NBR-001'] },
+    { id: 'DP6', kpiPattern: 'Low CQI with normal RSRP and low load', lookFor: ['PCI mod 3 or pilot overlap', 'Overlapping coverage'], relatedRules: ['LTE-PCI-004', 'NR-PCI-004'] },
+    { id: 'DP7', kpiPattern: 'Low SgNB addition success', lookFor: ['Missing LTE anchor relation', 'NR PCI confusion', 'B1 threshold', 'X2/Xn state'], relatedRules: ['ENDC-001', 'ENDC-002', 'ENDC-004'] },
+    { id: 'DP8', kpiPattern: 'Availability drop on many sites at once', lookFor: ['Transport hub failure', 'Power outage'], relatedRules: [] },
+  ],
+  ui: {
+    accentColor: '#0f52ba',
+    defaultPalette: 'traffic',
+    defaultRadiusMode: 'adaptive',
+  },
+};

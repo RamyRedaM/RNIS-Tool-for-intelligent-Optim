@@ -1,0 +1,569 @@
+export type Tech = '2G' | '3G' | '4G' | '5G';
+export type SiteType = 'macro' | 'micro' | 'IBS' | 'small' | 'COW';
+export type Severity = 'info' | 'warn' | 'error';
+export type RuleBasis = 'S' | 'D' | 'E' | 'O';
+export type RuleSeverity = 'critical' | 'major' | 'minor' | 'info';
+export type RuleStatus = 'PASS' | 'VIOLATION' | 'NOT_APPLICABLE' | 'NOT_EVALUATED';
+export type CorrelationBucket =
+  | 'matched_consistent'
+  | 'matched_discrepancy'
+  | 'csdb_only'
+  | 'dump_only'
+  | 'key_conflict'
+  | 'node_not_in_dump_scope';
+
+export interface Issue {
+  severity: Severity;
+  code: string;
+  message: string;
+  source?: {
+    file: string;
+    sheet?: string;
+    path?: string;
+    row?: number;
+    byteOffset?: number;
+  };
+  value?: string;
+}
+
+export interface Provenance {
+  file: string;
+  sheet?: string;
+  path?: string;
+  row?: number;
+  originalValue?: string;
+  importVersion: number;
+}
+
+export interface NodeRef {
+  nodeKey: string;
+  mrbtsId?: string;
+  wbtsId?: string;
+  techs: Tech[];
+}
+
+export interface Site {
+  siteKey: string;
+  siteCode: string;
+  siteName: string;
+  lat: number | null;
+  lon: number | null;
+  groundAltM?: number | null;
+  region: string;
+  cluster: string;
+  city: string;
+  siteType: SiteType;
+  structureType?: string;
+  status?: string;
+  nodes: NodeRef[];
+  swapSuggested?: boolean;
+  coordIssue?: string;
+}
+
+export interface NetworkNode {
+  nodeKey: string;
+  siteKey: string;
+  vendor: 'nokia' | 'ericsson' | 'huawei' | 'zte';
+  mrbtsId?: string;
+  enbId?: string;
+  gnbId?: string;
+  gnbIdLength?: number;
+  rncId?: string;
+  wbtsId?: string;
+  swRelease?: string;
+  techs: Tech[];
+  source: 'csdb' | 'dump' | 'both';
+}
+
+export interface Sector {
+  sectorKey: string;
+  siteKey: string;
+  sectorId: string;
+  azimuthDeg: number | null;
+  isOmni: boolean;
+  isIndoor: boolean;
+  beamwidthDeg: number;
+  groupingMethod: 'explicit' | 'azimuth' | 'suffix' | 'unknown';
+}
+
+export interface LteParams {
+  eci?: string;
+  ecgi?: string;
+  enbId?: string;
+  pci?: number | null;
+  earfcnDl?: number | null;
+  earfcnUl?: number | null;
+  dlFreqMHz?: number | null;
+  duplex?: 'FDD' | 'TDD';
+  dlBwMHz?: number | null;
+  tac?: string | null;
+  rsi?: number | null;
+  zczc?: number | null;
+  ncs?: number | null;
+  highSpeedFlag?: boolean | null;
+  prachConfigIndex?: number | null;
+  prachFreqOffset?: number | null;
+  antennaPorts?: number | null;
+  rsPowerDbm?: number | null;
+  pMaxDbm?: number | null;
+  tddConfig?: number | null;
+  tddSpecialSf?: number | null;
+  deltaSs?: number | null;
+  groupHopping?: boolean | null;
+  a1ThresholdDbm?: number | null;
+  a2ThresholdDbm?: number | null;
+  a3OffsetDb?: number | null;
+  hysA3Db?: number | null;
+  a3TttMs?: number | null;
+  a5Threshold1Dbm?: number | null;
+  a5Threshold2Dbm?: number | null;
+  b1NrThresholdDbm?: number | null;
+  b2ReleaseThresholdDbm?: number | null;
+  blindRedirThresholdDbm?: number | null;
+  qRxLevMinDbm?: number | null;
+  plannedRadiusKm?: number | null;
+  anrActive?: boolean | null;
+}
+
+export interface NrParams {
+  nci?: string;
+  ncgi?: string;
+  gnbId?: string;
+  gnbIdLength?: number | null;
+  pci?: number | null;
+  arfcnDl?: number | null;
+  arfcnUl?: number | null;
+  dlFreqMHz?: number | null;
+  ssbArfcn?: number | null;
+  gscn?: number | null;
+  gscnAuto?: boolean;
+  scsKHz?: number | null;
+  ssbScsKHz?: number | null;
+  duplex?: 'FDD' | 'TDD';
+  bwMHz?: number | null;
+  tac?: string | null;
+  rsi?: number | null;
+  prachSeqLength?: 139 | 571 | 839 | 1151 | null;
+  zczc?: number | null;
+  ncs?: number | null;
+  prachConfigIndex?: number | null;
+  msg1FreqStart?: number | null;
+  ssbPeriodMs?: number | null;
+  ssbCount?: number | null;
+  tddPattern?: string | null;
+  frameOffset?: number | null;
+  deployment?: 'NSA' | 'SA' | 'both';
+  pMaxDbm?: number | null;
+  bwpStartRb?: number | null;
+  bwpNumRb?: number | null;
+  bwpScsKHz?: number | null;
+  a1ThresholdDbm?: number | null;
+  a2ThresholdDbm?: number | null;
+  a3OffsetDb?: number | null;
+  a3TttMs?: number | null;
+  releaseThresholdDbm?: number | null;
+  pucchGroupId?: number | null;
+  plannedRadiusKm?: number | null;
+}
+
+export interface UmtsParams {
+  cid?: string;
+  utranCellId?: string;
+  rncId?: string;
+  psc?: number | null;
+  uarfcnDl?: number | null;
+  uarfcnUl?: number | null;
+  lac?: string | null;
+  rac?: string | null;
+  sac?: string | null;
+  cpichDbm?: number | null;
+  intraNbrCount?: number | null;
+  interNbrCount?: number | null;
+  gsmNbrCount?: number | null;
+}
+
+export interface Cell {
+  cellKey: string;
+  nodeKey: string;
+  siteKey: string;
+  sectorKey: string;
+  tech: Tech;
+  cellName: string;
+  localCellId: string;
+  band: string;
+  carrierLabel: string;
+  adminState: 'Unlocked' | 'Locked' | 'ShuttingDown' | 'Unknown';
+  operState: 'Enabled' | 'Disabled' | 'Unknown';
+  plmnList: string[];
+  azimuthDeg: number | null;
+  isOmni: boolean;
+  isIndoor: boolean;
+  beamwidthDeg: number;
+  mechTiltDeg: number | null;
+  elecTiltDeg: number | null;
+  totalTiltDeg: number | null;
+  heightAglM: number | null;
+  antennaModel: string;
+  mrbtsId?: string;
+  wbtsId?: string;
+  siteCode: string;
+  lat: number | null;
+  lon: number | null;
+  cluster: string;
+  region: string;
+  city: string;
+  siteType: SiteType;
+  source: 'csdb' | 'dump' | 'both';
+  lte?: LteParams;
+  nr?: NrParams;
+  umts?: UmtsParams;
+  provenance: Record<string, Provenance>;
+  taP95Km?: number | null;
+  reselectionPriority?: number | null;
+  /** Original CSDB vs Dump snapshot if correlated */
+  csdbSnapshot?: Record<string, string | number | null>;
+  dumpSnapshot?: Record<string, string | number | null>;
+}
+
+export interface Relation {
+  id: string;
+  srcCellKey: string;
+  tgtCellKey: string | null;
+  tgtExternalId: string;
+  type: 'LNREL' | 'NRREL' | 'LNRELGNBCELL' | 'ADJS' | 'ADJI' | 'ADJG' | 'ENDC';
+  blocked?: boolean;
+  cioDb?: number | null;
+  hoAttempts?: number;
+  hoSuccesses?: number;
+  externalPci?: number | null;
+  externalTac?: string | null;
+  externalCarrier?: number | null;
+  externalCellId?: string | null;
+  source: 'dump' | 'demo';
+}
+
+export interface ManagedObject {
+  class: string;
+  fullClass: string;
+  version: string;
+  dn: string;
+  parentDn: string;
+  params: Record<string, string>;
+  lists: Record<string, Record<string, string>[]>;
+  dumpId: string;
+}
+
+export interface DumpCensusClass {
+  className: string;
+  fullClass: string;
+  count: number;
+  loaded: boolean;
+  versions: string[];
+  category: 'common' | '4G' | '5G' | '3G' | 'other';
+}
+
+export interface DumpMetadata {
+  dumpId: string;
+  fileName: string;
+  vendor: 'nokia' | 'ericsson' | 'huawei' | 'zte';
+  format: string;
+  cmDataType: string;
+  dateTime: string;
+  swVersions: string[];
+  byteSize: number;
+  classes: DumpCensusClass[];
+  totalObjects: number;
+  malformedOffsets: number[];
+  warnings: Issue[];
+}
+
+export interface CorrelationDiff {
+  field: string;
+  csdbValue: string | number | null;
+  dumpValue: string | number | null;
+  tolerance?: number;
+  severity: 'warn' | 'error' | 'info';
+  resolution?: 'accepted_dump' | 'kept_csdb' | 'flagged';
+}
+
+export interface CorrelationRecord {
+  id: string;
+  cellKey?: string;
+  csdbCellName?: string;
+  dumpCellName?: string;
+  siteCode: string;
+  mrbtsId?: string;
+  tech: Tech;
+  bucket: CorrelationBucket;
+  matchMethod?: string;
+  confidence?: number;
+  diffs: CorrelationDiff[];
+  note?: string;
+}
+
+export interface KpiSeriesPoint {
+  ts: string; // ISO hour/day
+  cellKey: string;
+  kpiId: string;
+  value: number | null;
+  num?: number | null;
+  den?: number | null;
+  failures?: number | null;
+  samples?: number | null;
+}
+
+export interface KpiCellSummary {
+  cellKey: string;
+  kpiId: string;
+  value: number | null;
+  numSum: number;
+  denSum: number;
+  failures: number;
+  samples: number;
+  weighted: boolean;
+  status: 'good' | 'warning' | 'bad' | 'critical' | 'no_data' | 'low_samples';
+  baseline: number | null;
+  robustZ: number | null;
+  degradedPeriods: number;
+  totalPeriods: number;
+  persistence: 'chronic' | 'new' | 'intermittent' | 'recovered' | 'healthy' | 'insufficient';
+  wilsonLower?: number | null;
+  wilsonUpper?: number | null;
+  detectorHits: ('absolute' | 'relative' | 'statistical')[];
+}
+
+export interface WorstCellScore {
+  cellKey: string;
+  siteKey: string;
+  cellName: string;
+  siteCode: string;
+  tech: Tech;
+  wcs: number;
+  partialData: boolean;
+  availableWeightShare: number;
+  dominantKpiId: string;
+  persistence: KpiCellSummary['persistence'];
+  contributions: { kpiId: string; name: string; severity: number; impact: number; weight: number; weightedScore: number; value: number | null; samples: number }[];
+}
+
+export type SpatialClass = 'Layer-wide' | 'Area' | 'Small group' | 'Single site' | 'Single sector' | 'Single cell';
+
+export interface ProblemArea {
+  id: string;
+  spatialClass: SpatialClass;
+  title: string;
+  dominantKpiId: string;
+  dominantKpiName: string;
+  tech: Tech | 'Mixed';
+  siteKeys: string[];
+  cellKeys: string[];
+  hullPolygon: [number, number][]; // [lon, lat]
+  center: [number, number]; // [lat, lon]
+  degradedSites: number;
+  totalSitesInHull: number;
+  degradedShare: number;
+  onsetTime: string;
+  simultaneousOnset: boolean;
+  commonFactors: { factor: string; value: string; insideShare: number; outsideShare: number }[];
+  checklist: string[];
+}
+
+export interface RuleDefinition {
+  id: string;
+  version: number;
+  tech: Tech | 'ENDC';
+  category: string;
+  basis: RuleBasis;
+  severity: RuleSeverity;
+  title: string;
+  reference: string;
+  scope: 'cell' | 'pair' | 'site' | 'network';
+  requires: string[];
+  params: Record<string, number | string | boolean>;
+  kpiImpact: string[];
+  recommendation: string;
+}
+
+export interface RuleViolation {
+  id: string;
+  ruleId: string;
+  basis: RuleBasis;
+  severity: RuleSeverity;
+  category: string;
+  tech: Tech | 'ENDC';
+  title: string;
+  reference: string;
+  context: 'configured' | 'geometric' | 'internal' | 'network';
+  cells: string[]; // cellKeys
+  cellNames: string[];
+  siteCodes: string[];
+  evidence: Record<string, string | number | boolean | null>;
+  message: string;
+  recommendation: string;
+  kpiImpact: string[];
+  excepted?: boolean;
+  exceptionReason?: string;
+  exceptionExpiry?: string;
+}
+
+export interface RuleEvaluationSummary {
+  ruleId: string;
+  title: string;
+  tech: Tech | 'ENDC';
+  basis: RuleBasis;
+  severity: RuleSeverity;
+  status: RuleStatus;
+  evaluatedCount: number;
+  totalScopeCount: number;
+  notEvaluatedReason?: string;
+  violationCount: number;
+}
+
+export interface RuleKpiLink {
+  ruleId: string;
+  ruleTitle: string;
+  kpiId: string;
+  kpiName: string;
+  bothCount: number;       // violation & degraded
+  violOnlyCount: number;   // violation & healthy
+  degOnlyCount: number;    // no violation & degraded
+  neitherCount: number;    // no violation & healthy
+  lift: number;
+  ciLow: number;
+  ciHigh: number;
+  pValue: number;
+  qValue: number;          // Benjamini-Hochberg
+  hint: string;
+  isProbableContributor: boolean;
+}
+
+export interface RuleException {
+  id: string;
+  violationId: string;
+  ruleId: string;
+  cells: string[];
+  reason: string;
+  expiryDate: string;
+  createdAt: string;
+}
+
+export interface ImportTemplate {
+  id: string;
+  name: string;
+  headers: string[];
+  fingerprint: string;
+  mapping: Record<string, string>; // sourceCol -> canonicalField
+  tech?: Tech | 'Mixed';
+  createdAt: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  ts: string;
+  action: string;
+  detail: string;
+  target?: string;
+  previousValue?: string;
+  newValue?: string;
+}
+
+export interface JobRecord {
+  id: string;
+  title: string;
+  status: 'running' | 'completed' | 'cancelled' | 'error';
+  done: number;
+  total: number | null;
+  unit: string;
+  note?: string;
+  startedAt: string;
+  finishedAt?: string;
+  cancelRequested?: boolean;
+}
+
+export interface DataQualityScore {
+  source: string;
+  completeness: number;
+  validity: number;
+  uniqueness: number;
+  consistency: number;
+  overall: number;
+  reasons: string[];
+}
+
+export interface SourceImportRecord {
+  id: string;
+  type: 'csdb' | 'dump' | 'kpi';
+  fileName: string;
+  tech: Tech | 'Mixed';
+  rowsOrObjects: number;
+  importedAt: string;
+  version: number;
+  quality?: DataQualityScore;
+  warnings: Issue[];
+}
+
+export interface ParamMappingEntry {
+  field: string;
+  selectedClass: string;
+  selectedParam: string;
+  scale: number;
+  offset: number;
+  confidence: 'A' | 'B' | 'C';
+  userVerified: boolean;
+  note: string;
+  coverageCount: number;
+  totalCells: number;
+  sampleRaw: string[];
+  sampleConverted: string[];
+  plausible: boolean;
+}
+
+export interface ProjectState {
+  schemaVersion: number;
+  appVersion: string;
+  name: string;
+  author: string;
+  created: string;
+  modified: string;
+  isDirty: boolean;
+  resultsStale: boolean;
+  sites: Site[];
+  nodes: NetworkNode[];
+  sectors: Sector[];
+  cells: Cell[];
+  relations: Relation[];
+  mos: ManagedObject[];
+  dumps: DumpMetadata[];
+  correlations: CorrelationRecord[];
+  kpiSummaries: KpiCellSummary[];
+  kpiRawPoints: KpiSeriesPoint[];
+  unmatchedKpiRows: { file: string; row: number; cellKey: string; reason: string }[];
+  worstCells: WorstCellScore[];
+  problemAreas: ProblemArea[];
+  violations: RuleViolation[];
+  ruleSummaries: RuleEvaluationSummary[];
+  ruleKpiLinks: RuleKpiLink[];
+  ruleExceptions: RuleException[];
+  paramResolver: ParamMappingEntry[];
+  sources: SourceImportRecord[];
+  templates: ImportTemplate[];
+  userSynonyms: Record<string, string[]>;
+  auditLog: AuditEntry[];
+  demoMeta?: {
+    kind: 'clean' | 'faulty';
+    injectedFaults: { category: string; description: string; cells: string[]; expectedRule?: string; expectedSpatial?: SpatialClass }[];
+  };
+  geojsonOverlay?: {
+    name: string;
+    features: GeoJSONFeature[];
+  } | null;
+}
+
+export interface GeoJSONFeature {
+  type: 'Feature';
+  properties?: Record<string, unknown>;
+  geometry: {
+    type: 'Point' | 'LineString' | 'Polygon' | 'MultiPolygon' | 'MultiLineString';
+    coordinates: unknown;
+  };
+}
