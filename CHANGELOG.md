@@ -9,6 +9,27 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.5.1] - 2027-01-01
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.5.1.html` · **Online Map Edition:** `releases/RNIS-v2.5.1-online-map.html`
+
+### Added
+- Apache 2.0 license, with Contributing and License sections in the README.
+
+### Changed
+- Crimson red top bar and sidebar, and the RNIS logo in the top bar and on the Home screen.
+- All README screenshots show the new design.
+
+### Fixed
+- The online map edition was not rebuilt with the new design.
+- `releases/RNIS-v2.5.0.html` was replaced by a build with the new design under the same version number. It is again the original v2.5.0 file.
+- `bun.lock` listed `express` packages that the tool does not use, so an install with `--frozen-lockfile` failed.
+
+### Unchanged
+- Calculations, rules, KPIs, SON functions and the project file format.
+
+---
+
 ## [v2.5.0] - 2026-12-31
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.5.0.html` · **Online Map Edition:** `releases/RNIS-v2.5.0-online-map.html`

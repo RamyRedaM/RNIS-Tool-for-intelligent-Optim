@@ -8,16 +8,16 @@
 
 **Local-First, Zero-Install RF & RAN Optimization Workbench for 2G · 3G · 4G LTE · 5G NR**
 
-**Current Reference Version:** `v2.5.0` · **Project Schema:** `v2` · **Release Date:** December 31, 2026 · **License:** [Apache 2.0](./LICENSE)
+**Current Reference Version:** `v2.5.1` · **Project Schema:** `v2` · **Release Date:** January 1, 2027 · **License:** [Apache 2.0](./LICENSE)
 
 <br />
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.1)](./releases/RNIS-offline.html)
 
 *Single-file desktop browser application · Zero installation · 100% offline · Double-click to launch*
 
 <sub>
-  <a href="./releases/RNIS-v2.5.0.html">Archived Snapshot (<code>v2.5.0</code>)</a> ·
+  <a href="./releases/RNIS-v2.5.1.html">Archived Snapshot (<code>v2.5.1</code>)</a> ·
   <a href="./releases/RNIS-online-map.html">Online Map Edition (Google Satellite)</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
   <a href="./LICENSE">Apache 2.0 License</a>
@@ -26,7 +26,7 @@
 <br />
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.5.0-C8102E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.5.1-C8102E?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-640716?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-990F24?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
@@ -91,6 +91,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 | Version | New features |
 | :--- | :--- |
+| **v2.5.1** | **New crimson design** with the RNIS logo in both editions, new screenshots, and the Apache 2.0 license. No change to the calculations. |
 | **v2.5.0** | **Google satellite background** in Sites Map and Site 360, in a separate online map edition with your own API key. The offline file is unchanged and still contacts nobody. |
 | **v2.4.0** | **Optimization Framework:** 64 checkpoints for 2G, 3G, 4G and 5G with editable thresholds, own checkpoints and manual reviews. 36 new KPIs, including the first 2G set. 4 GSM rules. Checkpoints in Excel and CSV. |
 | **v2.3.0** | **SON planning:** 20 functions with approval queue, plan XML with real object addresses, and rollback XML. 2G cells in the site database import. |
@@ -354,7 +355,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.5.0`** *(current)* | `v2` | 2026-12-31 | Online map edition with Google satellite background | [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html), [online map](./releases/RNIS-v2.5.0-online-map.html) |
+| **`v2.5.1`** *(current)* | `v2` | 2027-01-01 | Crimson design and logo in both editions, Apache 2.0 license | [`releases/RNIS-v2.5.1.html`](./releases/RNIS-v2.5.1.html), [online map](./releases/RNIS-v2.5.1-online-map.html) |
+| `v2.5.0` | `v2` | 2026-12-31 | Online map edition with Google satellite background | [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html), [online map](./releases/RNIS-v2.5.0-online-map.html) |
 | `v2.4.0` | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
 | `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
 | `v2.2.0` | `v2` | 2026-12-31 | Full QA audit: import path rebuilt, 70 planning rules, every setting effective, background worker | [`releases/RNIS-v2.2.0.html`](./releases/RNIS-v2.2.0.html) |
@@ -412,7 +414,7 @@ The two files in `releases/` never contain a key, and the build stops if one is 
 
 ## Simulations & Test Results
 
-Results for `v2.5.0` on 2026-12-31. All data is synthetic. No real operator file has been used yet.
+Results for `v2.5.1` on 2027-01-01. All data is synthetic. No real operator file has been used yet.
 
 | Suite | Result |
 | :--- | :--- |
@@ -516,7 +518,7 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2026-12-31, version `v2.5.0`.
+Status on 2027-01-01, version `v2.5.1`.
 
 | | Done | Started | Needs real files | Not started | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -599,6 +601,6 @@ limitations under the License.
 
 <br />
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.0`** · Licensed under **Apache 2.0**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.1`** · Licensed under **Apache 2.0**
 
 </div>
