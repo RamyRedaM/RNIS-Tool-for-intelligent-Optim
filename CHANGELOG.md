@@ -9,6 +9,31 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.7.0] - 2027-01-02
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.7.0.html` · **Online Map Edition:** `releases/RNIS-v2.7.0-online-map.html`
+
+### Added
+- Smart import of site databases. Each column is judged by its values, by its behaviour within a site and by its name. Order does not matter, misspelt and unknown names are accepted, and a file without a header row works.
+- The import screen says what was recognised, why a column is used or not, and what should be checked.
+- Fields for the SSB channel, the global cell ID and the CPICH power.
+- Site codes of several databases are joined into one place, with the setting **Group site codes of one place within**.
+- Every useful sheet of a workbook is offered for import.
+
+### Fixed
+- The technology of a file was taken from a display column, so a 5G file could be read as 3G.
+- 4G bandwidths in 0.1 MHz, kHz or resource blocks were read as MHz.
+- 3G cells with the same cell number under two RNCs were merged.
+- A cell that matched only by name could take the partner of a cell with the exact global identity.
+- Bands with several spellings counted as different bands.
+- `#N/A` and similar placeholders were read as values.
+- The map compared every site with all sites within 15 km, which took many seconds in a dense city.
+
+### Changed
+- The default indoor neighbour distance is 0.1 km instead of 0.5 km. Saved projects keep their own value.
+
+---
+
 ## [v2.6.0] - 2027-01-02
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.6.0.html` · **Online Map Edition:** `releases/RNIS-v2.6.0-online-map.html`

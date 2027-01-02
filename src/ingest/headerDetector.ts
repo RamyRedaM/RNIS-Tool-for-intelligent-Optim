@@ -1,13 +1,16 @@
+import { detectTech, profileColumn } from '../learn/learner';
 import type { Tech } from '../model/types';
 
 /**
  * Header row detection in the first 30 rows, multi-row header merging,
- * and automatic technology tag suggestion (Section 8).
+ * files without a header row, and automatic technology tag suggestion (Section 8).
  */
 
 export interface HeaderDetectionResult {
   headerRowIndex: number;
   multiRowCount: number;
+  /** The file starts with data, so the column names are only numbers. */
+  noHeader?: boolean;
   headers: string[];
   dataRows: string[][];
   suggestedTech: Tech | 'Mixed';
@@ -34,6 +37,17 @@ export function detectHeaderAndLayout(rows: string[][], fileName = '', sheetName
       bestScore = score;
       bestRow = r;
     }
+  }
+
+  // A file without a header: even its most header-like row holds decimal numbers and many numbers in total
+  const filled = (rows[bestRow] ?? []).map(c => String(c ?? '').trim()).filter(Boolean);
+  const isNumber = (c: string) => /^-?\d+([.,]\d+)?$/.test(c);
+  if (filled.length >= 3 && filled.some(c => /^-?\d+[.,]\d+$/.test(c)) && filled.filter(isNumber).length / filled.length >= 0.3) {
+    const firstRow = rows.findIndex(r => (r ?? []).filter(c => String(c ?? '').trim()).length >= Math.min(3, filled.length));
+    const width = Math.max(...rows.slice(firstRow, firstRow + 30).map(r => r.length));
+    const headers = Array.from({ length: width }, (_, i) => `Column_${i + 1}`);
+    const dataRows = rows.slice(firstRow);
+    return { headerRowIndex: firstRow - 1, multiRowCount: 1, noHeader: true, headers, dataRows, suggestedTech: suggestTechTag(headers, dataRows.slice(0, 2000), `${fileName} ${sheetName}`), isWideSectorLayout: false, repeatedSectorGroups: [] };
   }
 
   // Check if the next row is a continuation sub-header (e.g. merged multi-row header)
@@ -79,7 +93,7 @@ export function detectHeaderAndLayout(rows: string[][], fileName = '', sheetName
     }
   }
 
-  const suggestedTech = suggestTechTag(headers, dataRows.slice(0, 100), `${fileName} ${sheetName}`);
+  const suggestedTech = suggestTechTag(headers, dataRows.slice(0, 2000), `${fileName} ${sheetName}`);
 
   return {
     headerRowIndex: bestRow,
@@ -93,35 +107,5 @@ export function detectHeaderAndLayout(rows: string[][], fileName = '', sheetName
 }
 
 export function suggestTechTag(headers: string[], sampleRows: string[][], contextName = ''): Tech | 'Mixed' {
-  const ctx = `${contextName} ${headers.join(' ')}`.toLowerCase();
-  const scores: Record<Tech, number> = { '2G': 0, '3G': 0, '4G': 0, '5G': 0 };
-
-  if (/\b(5g|nr|nrcell|gnb|nrarfcn|gscn|ssb|n78|n77|n41|sgnb)\b/.test(ctx)) scores['5G'] += 6;
-  if (/\b(4g|lte|lncel|enb|lnbts|earfcn|erab|eci|ecgi|b3|b20|b7)\b/.test(ctx)) scores['4G'] += 6;
-  if (/\b(3g|umts|wcdma|wcel|wbts|rnc|uarfcn|psc|priscrcode|lac|cpich|u2100|u900)\b/.test(ctx)) scores['3G'] += 6;
-  if (/\b(2g|gsm|geran|bsc|bcch|bsic|g900|g1800|trx)\b/.test(ctx)) scores['2G'] += 6;
-
-  // Check values in tech column if present
-  const techIdx = headers.findIndex(h => /\b(tech|rat|system|network.?type)\b/i.test(h));
-  if (techIdx >= 0) {
-    const vals = new Set<string>();
-    for (const r of sampleRows) {
-      const v = String(r[techIdx] ?? '').toUpperCase().trim();
-      if (v) vals.add(v);
-    }
-    if (vals.size > 1 && [...vals].some(v => v.includes('4G') || v.includes('LTE')) && [...vals].some(v => v.includes('5G') || v.includes('NR'))) {
-      return 'Mixed';
-    }
-    for (const v of vals) {
-      if (v.includes('5G') || v.includes('NR')) scores['5G'] += 4;
-      if (v.includes('4G') || v.includes('LTE')) scores['4G'] += 4;
-      if (v.includes('3G') || v.includes('UMTS') || v.includes('WCDMA')) scores['3G'] += 4;
-      if (v.includes('2G') || v.includes('GSM')) scores['2G'] += 4;
-    }
-  }
-
-  const sorted = (Object.entries(scores) as [Tech, number][]).sort((a, b) => b[1] - a[1]);
-  if (sorted[0][1] === 0) return 'Mixed';
-  if (sorted[1][1] >= sorted[0][1] - 1 && sorted[1][1] >= 4) return 'Mixed';
-  return sorted[0][0];
+  return detectTech(headers, headers.map((h, i) => profileColumn(i, h, sampleRows)), contextName);
 }

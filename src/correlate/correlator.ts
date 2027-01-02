@@ -116,6 +116,10 @@ export function correlateCells(
   const byNormName = new Map<string, Cell[]>();
   const byMrbtsCarrierPci = new Map<string, Cell[]>();
 
+  /** Some databases list the object number (NRCELL-3) in place of the local cell ID. */
+  const byObjectNo = new Map<string, Cell[]>();
+  const objectNo = (dc: Cell) => /-(\d+)$/.exec(dc.provenance.dump?.path ?? '')?.[1] ?? '';
+
   const pushMap = (map: Map<string, Cell[]>, k: string, c: Cell) => {
     if (!k) return;
     const arr = map.get(k) || [];
@@ -131,6 +135,7 @@ export function correlateCells(
     const nId = dc.lte?.enbId || dc.nr?.gnbId || dc.umts?.rncId || '';
     if (nId && dc.localCellId) pushMap(byNodeIdCell, `${dc.tech}|${nId}|${normalizeId(dc.localCellId)}`, dc);
     if (dc.duplicateOf) continue;
+    if (dc.mrbtsId && objectNo(dc)) pushMap(byObjectNo, `${normalizeId(dc.mrbtsId)}|${dc.tech}|${objectNo(dc)}`, dc);
     if (dc.cellName) pushMap(byNormName, `${dc.tech}|${normalizeCellName(dc.cellName)}`, dc);
     const pci = dc.lte?.pci ?? dc.nr?.pci ?? dc.umts?.psc;
     const carr = dc.lte?.earfcnDl ?? dc.nr?.arfcnDl ?? dc.umts?.uarfcnDl;
@@ -139,7 +144,10 @@ export function correlateCells(
     }
   }
 
-  for (const cc of csdbCells) {
+  // Cells with a global identity choose first, so that a mere name match cannot take their partner away
+  const gid = (cc: Cell) => { const g = cc.lte?.eci || cc.nr?.nci || cc.umts?.utranCellId; return g ? byCgi.get(`${cc.tech}|${g}`)?.length === 1 : false; };
+  const order = new Map(csdbCells.map((c, i) => [c.cellKey, i]));
+  for (const cc of [...csdbCells.filter(gid), ...csdbCells.filter(c => !gid(c))]) {
     const k1 = cc.mrbtsId && cc.localCellId ? `${normalizeId(cc.mrbtsId)}|${cc.tech}|${normalizeId(cc.localCellId)}` : '';
     const cgi = cc.lte?.eci || cc.nr?.nci || cc.umts?.utranCellId || '';
     const k2 = cgi ? `${cc.tech}|${cgi}` : '';
@@ -152,6 +160,9 @@ export function correlateCells(
 
     const c1 = (byMrbtsTechLcr.get(k1) || []).filter(d => !matchedDumpKeys.has(d.cellKey));
     const c4 = (byNormName.get(k4) || []).filter(d => !matchedDumpKeys.has(d.cellKey));
+
+    const c0 = (byObjectNo.get(k1) || []).filter(d => !matchedDumpKeys.has(d.cellKey));
+    if (c0.length === 1 && c4.length === 1 && c0[0].cellKey === c4[0].cellKey && c1[0]?.cellKey !== c4[0].cellKey) { tryMatch(cc, c4[0], 'MRBTS + object number + cell name', 1.0); continue; }
 
     // Detect key conflict: priority 1 points to a different cell than cell name
     if (c1.length === 1 && c4.length === 1 && c1[0].cellKey !== c4[0].cellKey) {
@@ -200,6 +211,8 @@ export function correlateCells(
     });
   }
 
+  records.sort((a, b) => (order.get(a.cellKey ?? '') ?? 0) - (order.get(b.cellKey ?? '') ?? 0));
+
   // Remaining dump-only cells
   for (const dc of dumpCells) {
     if (matchedDumpKeys.has(dc.cellKey) || conflictDumpKeys.has(dc.cellKey)) continue;
@@ -242,6 +255,7 @@ export function compareCellFields(cc: Cell, dc: Cell, tiltToleranceDeg = 0.5): C
     check('PCI', cc.nr?.pci, dc.nr?.pci, undefined, 'error');
     check('TAC', cc.nr?.tac, dc.nr?.tac, undefined, 'error');
     check('NR-ARFCN', cc.nr?.arfcnDl, dc.nr?.arfcnDl, undefined, 'error');
+    check('SSB ARFCN', cc.nr?.ssbArfcn, dc.nr?.ssbArfcn, undefined, 'error');
     check('BW (MHz)', cc.nr?.bwMHz, dc.nr?.bwMHz, 0.1, 'warn');
   } else if (cc.tech === '3G') {
     check('PSC', cc.umts?.psc, dc.umts?.psc, undefined, 'error');

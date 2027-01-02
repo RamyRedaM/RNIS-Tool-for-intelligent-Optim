@@ -410,7 +410,7 @@ export default function App() {
     const q = filters.search.trim().toUpperCase();
     if (!q) return;
     const cell = project.cells.find((c) => c.cellName.toUpperCase() === q);
-    const site = cell ? undefined : project.sites.find((s) => s.siteCode.toUpperCase() === q || s.nodes.some((n) => n.mrbtsId === q || n.wbtsId === q));
+    const site = cell ? undefined : project.sites.find((s) => [s.siteCode, ...(s.aliases ?? [])].some((k) => k.toUpperCase() === q) || s.nodes.some((n) => n.mrbtsId === q || n.wbtsId === q));
     if (cell) handleSelectCell(cell.cellKey);
     if (site) setSelection({ siteKey: site.siteKey, cellKey: null, violationId: null, problemAreaId: null });
     setActiveView(cell || site ? 'site360' : 'inventory');

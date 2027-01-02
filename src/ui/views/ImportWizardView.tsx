@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Save, Upload, X } from 'lucide-react';
 import { parseCsvBytes, type ParsedTable } from '../../ingest/csv';
 import { detectHeaderAndLayout } from '../../ingest/headerDetector';
-import { headerFingerprint, learnSchema, normalizeHeader, type ColumnMappingDecision } from '../../learn/learner';
+import { headerFingerprint, normalizeHeader, type ColumnMappingDecision } from '../../learn/learner';
+import { recogniseSheet, usefulSheets } from '../../learn/recognise';
 import { checkMapping, isValidTimeZone, suggestKpiRoles, unpivotWideRows, type CsdbStage, type KpiReport, type KpiRole, type KpiStage } from '../../core/pipeline';
 import { generateSampleCsdbCsv } from '../../demo/generator';
 import { uid } from '../../core/security';
@@ -23,14 +24,14 @@ interface ImportWizardViewProps {
 }
 
 const CANONICAL_FIELDS = [
-  'siteCode', 'siteName', 'mrbtsId', 'wbtsId', 'enbId', 'gnbId', 'rncId', 'cellName', 'localCellId', 'sectorId',
+  'siteCode', 'siteName', 'mrbtsId', 'wbtsId', 'enbId', 'gnbId', 'rncId', 'cellName', 'localCellId', 'eci', 'sectorId',
   'tech', 'band', 'carrierLabel', 'lat', 'lon', 'azimuthDeg', 'mechTiltDeg', 'elecTiltDeg', 'totalTiltDeg', 'heightAglM',
-  'antennaModel', 'beamwidthDeg', 'pci', 'earfcnDl', 'dlBwMHz', 'tac', 'rsi', 'zczc', 'bsic', 'pMaxDbm', 'plannedRadiusKm', 'taP95Km', 'region', 'cluster', 'city', 'siteType', 'adminState',
+  'antennaModel', 'beamwidthDeg', 'pci', 'earfcnDl', 'ssbArfcn', 'dlBwMHz', 'tac', 'rsi', 'zczc', 'bsic', 'pMaxDbm', 'cpichDbm', 'plannedRadiusKm', 'taP95Km', 'region', 'cluster', 'city', 'siteType', 'adminState',
 ];
 
 interface CsdbFile {
   id: string; fileName: string; tables: ParsedTable[]; sheet: number; wide: boolean; canWide: boolean;
-  headers: string[]; rows: string[][]; rowIndex?: number[]; firstDataRow: number; decisions: ColumnMappingDecision[]; tech: Tech | 'Mixed'; flipTilt: boolean; note: string;
+  headers: string[]; rows: string[][]; rowIndex?: number[]; firstDataRow: number; decisions: ColumnMappingDecision[]; tech: Tech | 'Mixed'; flipTilt: boolean; notes: string[];
 }
 interface KpiFile extends KpiStage { id: string }
 
@@ -57,21 +58,8 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
 
   const reset = () => { setErrors([]); setStatus(null); setIssues([]); setKpiReports([]); };
 
-  const learn = (base: Pick<CsdbFile, 'id' | 'fileName' | 'tables' | 'sheet' | 'flipTilt'>, wide: boolean | null): CsdbFile => {
-    const table = base.tables[base.sheet];
-    const det = detectHeaderAndLayout(table.rows, base.fileName, table.sheetName);
-    const pivot = unpivotWideRows(det.headers, det.dataRows);
-    const useWide = Boolean(pivot) && wide !== false;
-    const headers = useWide ? pivot!.headers : det.headers;
-    const rows = useWide ? pivot!.rows : det.dataRows;
-    const { decisions, matchedTemplate, templateMatchType } = learnSchema(headers, rows, {
-      tech: det.suggestedTech, synonyms: config.synonyms, userSynonyms: project.userSynonyms, countryBounds: config.countryBounds, templates: project.templates,
-    });
-    return {
-      ...base, headers, rows, rowIndex: useWide ? pivot!.rowIndex : undefined, decisions, wide: useWide, canWide: Boolean(pivot), firstDataRow: det.headerRowIndex + det.multiRowCount + 1, tech: matchedTemplate?.tech ?? det.suggestedTech,
-      note: `${rows.length.toLocaleString()} ${useWide ? `cell rows built from ${det.dataRows.length.toLocaleString()} site rows` : 'data rows'}, header in row ${det.headerRowIndex + 1}.${matchedTemplate ? ` Template "${matchedTemplate.name}" applied (${templateMatchType}).` : ''}`,
-    };
-  };
+  const learn = (base: Pick<CsdbFile, 'id' | 'fileName' | 'tables' | 'sheet' | 'flipTilt'>, choice: { wide?: boolean | null; tech?: Tech | 'Mixed' } = {}): CsdbFile =>
+    ({ ...base, ...recogniseSheet(base.tables[base.sheet], base.fileName, config, project, choice) });
 
   const openFiles = async (files: File[]) => {
     if (!files.length) return;
@@ -93,7 +81,7 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
     const good = res.filter(r => r.tables.length);
     try {
       if (mode === 'csdb') {
-        setCsdb(good.map(g => learn({ id: uid('f'), fileName: g.fileName, tables: g.tables, sheet: 0, flipTilt: false }, null)));
+        setCsdb(good.flatMap(g => usefulSheets(g.tables, i => recogniseSheet(g.tables[i], g.fileName, config, project)).map(u => ({ id: uid('f'), fileName: g.fileName, tables: g.tables, sheet: u.sheet, flipTilt: false, ...u.data }))));
         setActive(0);
       } else {
         setKpi(good.flatMap(g => g.tables.map(t => {
@@ -210,7 +198,7 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-slate-500">Try a sample layout:</span>
           {(['clean', 'abbreviated', 'multirow', 'wide', 'dms'] as const).map(st => (
-            <button key={st} className={btn} onClick={() => { reset(); setCsdb([learn({ id: uid('f'), fileName: `sample_${st}.csv`, tables: [parseCsvBytes(new TextEncoder().encode(generateSampleCsdbCsv(st)), 'CSV')], sheet: 0, flipTilt: false }, null)]); setActive(0); }}>{st}</button>
+            <button key={st} className={btn} onClick={() => { reset(); setCsdb([learn({ id: uid('f'), fileName: `sample_${st}.csv`, tables: [parseCsvBytes(new TextEncoder().encode(generateSampleCsdbCsv(st)), 'CSV')], sheet: 0, flipTilt: false })]); setActive(0); }}>{st}</button>
           ))}
         </div>
       )}
@@ -255,16 +243,16 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               {cur.tables.length > 1 && (
-                <select aria-label="Sheet" value={cur.sheet} onChange={e => patchCsdb(active, learn({ ...cur, sheet: Number(e.target.value) }, null))} className={sel}>
+                <select aria-label="Sheet" value={cur.sheet} onChange={e => patchCsdb(active, learn({ ...cur, sheet: Number(e.target.value) }))} className={sel}>
                   {cur.tables.map((t, i) => <option key={i} value={i}>{t.sheetName}</option>)}
                 </select>
               )}
               <label className="flex items-center gap-1.5">Technology
-                <select value={cur.tech} onChange={e => patchCsdb(active, { tech: e.target.value as Tech | 'Mixed' })} className={sel}>
+                <select value={cur.tech} onChange={e => patchCsdb(active, learn(cur, { wide: cur.wide, tech: e.target.value as Tech | 'Mixed' }))} className={sel}>
                   <option value="Mixed">Mixed (detect per row)</option><option value="2G">2G</option><option value="3G">3G</option><option value="4G">4G</option><option value="5G">5G</option>
                 </select>
               </label>
-              {cur.canWide && <label className="flex items-center gap-1.5"><input type="checkbox" checked={cur.wide} onChange={e => patchCsdb(active, learn(cur, e.target.checked))} /> One row per site: split into sectors</label>}
+              {cur.canWide && <label className="flex items-center gap-1.5"><input type="checkbox" checked={cur.wide} onChange={e => patchCsdb(active, learn(cur, { wide: e.target.checked }))} /> One row per site: split into sectors</label>}
               <label className="flex items-center gap-1.5"><input type="checkbox" checked={cur.flipTilt} onChange={e => patchCsdb(active, { flipTilt: e.target.checked })} /> Reverse tilt sign</label>
             </div>
             <div className="flex items-center gap-2">
@@ -274,7 +262,10 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
             </div>
           </div>
           <div className="px-4 py-2 text-xs text-slate-500 border-b border-slate-200 dark:border-slate-800 space-y-0.5">
-            <div>{cur.note}</div>
+            <div data-testid="recognised" className="text-slate-700 dark:text-slate-200 font-medium">
+              Recognised as {cur.tech === 'Mixed' ? 'a database with several technologies' : `a ${cur.tech} database`}: {cur.decisions.filter(d => d.mappedField).length} of {cur.headers.length} columns are used{cur.decisions.some(d => d.status === 'ambiguous') ? `. Please check: ${cur.decisions.filter(d => d.status === 'ambiguous').map(d => d.header).join(', ')}` : ''}.
+            </div>
+            <div>{cur.notes.join(' ')}</div>
             {checks[active].blocking.map(m => <div key={m} className="text-red-600 dark:text-red-400 font-medium">{m}</div>)}
             {checks[active].warnings.map(m => <div key={m} className="text-amber-600 dark:text-amber-400">{m}</div>)}
           </div>
@@ -291,7 +282,7 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
                         <option value="">Do not import</option>{CANONICAL_FIELDS.map(f => <option key={f} value={f}>{f}</option>)}
                       </select>
                     </td>
-                    <td className={`px-3 py-2 tabular-nums font-medium ${d.status === 'accepted' ? 'text-emerald-600' : d.status === 'ambiguous' ? 'text-red-600' : d.status === 'suggested' ? 'text-amber-600' : 'text-slate-400'}`}>{Math.round(d.confidence * 100)}%</td>
+                    <td className={`px-3 py-2 tabular-nums font-medium ${d.status === 'accepted' ? 'text-emerald-600' : d.status === 'ambiguous' ? 'text-red-600' : d.status === 'suggested' ? 'text-amber-600' : 'text-slate-400'}`}>{d.mappedField ? `${Math.round(d.confidence * 100)}%` : '-'}</td>
                     <td className="px-3 py-2 text-[11px] text-slate-500">{d.reason}</td>
                   </tr>
                 ))}

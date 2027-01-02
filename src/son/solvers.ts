@@ -250,7 +250,7 @@ interface Ctx {
 function asc({ p, num, bool, text }: Ctx): Outcome {
   const siteCode = text('siteCode').toUpperCase();
   const lat = num('lat'), lon = num('lon'), sectors = Math.round(num('sectors'));
-  const exists = p.sites.some((s) => s.siteCode.toUpperCase() === siteCode);
+  const exists = p.sites.some((s) => [s.siteCode, ...(s.aliases ?? [])].some((k) => k.toUpperCase() === siteCode));
   const pool = ensureSonState(p).ascPool;
   const free = (start: number, used: (string | undefined | null)[]) => { const s = new Set(used.filter(Boolean).map(Number)); let n = start; while (s.has(n)) n++; return n; };
   const mrbts = free(pool.mrbtsIdNext, [...p.nodes.map((n) => n.mrbtsId), ...p.cells.map((c) => c.mrbtsId)]);
@@ -318,7 +318,7 @@ function codes(fnId: SonFunctionId, { p, dump, num, bool, text }: Ctx): Outcome 
   if (auto) {
     const wanted = text('targetFilter').split(/[,;\s]+/).map((s) => s.toUpperCase()).filter(Boolean);
     const withTech = new Set(p.cells.filter((c) => techs.includes(c.tech)).map((c) => c.siteCode.toUpperCase()));
-    targets = new Set(wanted.length ? wanted.filter((s) => withTech.has(s)) : p.sites.map((s) => s.siteCode.toUpperCase()).filter((s) => withTech.has(s)).slice(-3));
+    targets = new Set(wanted.length ? wanted.filter((s) => withTech.has(s)) : [...new Set(p.sites.flatMap((s) => [s.siteCode, ...(s.aliases ?? [])]).map((s) => s.toUpperCase()))].filter((s) => withTech.has(s)).slice(-3));
     const unknown = wanted.filter((s) => !withTech.has(s));
     if (unknown.length) notes.push(`Not found with ${techs[0]} cells: ${unknown.slice(0, 10).join(', ')}.`);
     notes.push(targets.size ? `Planned ${plural(targets.size, 'site')}: ${[...targets].slice(0, 10).join(', ')}. All other cells stay as they are.` : 'No site was planned.');

@@ -185,8 +185,8 @@ export function normalizeTilt(raw: unknown, flipSign = false): number | null {
 export function normalizeState(raw: unknown): 'Unlocked' | 'Locked' | 'ShuttingDown' | 'Unknown' {
   const s = String(raw ?? '').trim().toLowerCase();
   if (!s) return 'Unknown';
-  if (['unlocked', '1', 'active', 'on-air', 'on air', 'enabled', 'true', 'open', 'in service'].includes(s)) return 'Unlocked';
-  if (['locked', '0', '3', 'disabled', 'off', 'false', 'blocked', 'closed', 'planned'].includes(s)) return 'Locked';
+  if (['unlocked', '1', 'active', 'on-air', 'on air', 'enabled', 'true', 'open', 'in service', 'on service', 'onair', 'on_air', 'live', 'operational'].includes(s)) return 'Unlocked';
+  if (['locked', '0', '3', 'disabled', 'off', 'false', 'blocked', 'closed', 'planned', 'off-air', 'off air', 'offair', 'not on air', 'deactivated'].includes(s)) return 'Locked';
   if (['shuttingdown', 'shutting_down', '2', 'shutting down'].includes(s)) return 'ShuttingDown';
   return 'Unknown';
 }
@@ -197,6 +197,56 @@ export function secondCopies(cells: { cellKey: string; cellName: string; duplica
   if (!dup.length) return new Set();
   const name = new Map(cells.map(c => [c.cellKey, c.cellName]));
   return new Set(dup.filter(c => name.get(c.duplicateOf!) === c.cellName).map(c => c.cellKey));
+}
+
+/** Cells that carry no information: #N/A, -, null and similar. */
+export function isBlankValue(raw: unknown): boolean {
+  const s = String(raw ?? '').trim();
+  return s === '' || /^(#?n\/?a\.?|#ref!|#value!|#name\?|#div\/0!|#null!|null|none|nil|nan|-{1,3}|\?+|tbd|tbc|not available|not applicable)$/i.test(s);
+}
+
+export function techOfText(raw: string): '2G' | '3G' | '4G' | '5G' | null {
+  const s = raw.trim().toUpperCase();
+  if (/5G|\bNR\b|NR[_\d]|GNB/.test(s)) return '5G';
+  if (/4G|LTE|E-?UTRA|ENB/.test(s)) return '4G';
+  if (/3G|UMTS|WCDMA|HSPA|UTRA/.test(s)) return '3G';
+  if (/2G|GSM|GERAN|EDGE/.test(s)) return '2G';
+  return null;
+}
+
+const MHZ_4G: Record<number, string> = { 700: 'B28', 800: 'B20', 900: 'B8', 1800: 'B3', 2100: 'B1', 2300: 'B40', 2500: 'B41', 2600: 'B7', 3500: 'B42' };
+const MHZ_5G: Record<number, string> = { 700: 'n28', 800: 'n20', 900: 'n8', 1800: 'n3', 2100: 'n1', 2300: 'n40', 2500: 'n41', 2600: 'n41', 3500: 'n78', 3600: 'n78', 3700: 'n77', 4700: 'n79', 4900: 'n79' };
+/** One spelling per band: "U 900", "U-900" and "U900-F1" are U900, "LTE 1800" is B3, "n3 FDD" is n3. Null when it is not one band. */
+export function bandOfText(raw: string, tech: '2G' | '3G' | '4G' | '5G' | 'Mixed'): string | null {
+  const m = /^(band|nr|n|b|lte|l|umts|wcdma|u|e?gsm|dcs|pcs|g)?[\s_-]*(\d{1,4})\s*(?:mhz)?(?:\s*[+*]|[\s_-]*(?:fdd|tdd)|[\s_-]*[fc]\d{1,2})*$/i.exec(raw.trim());
+  if (!m) return null;
+  const n = Number(m[2]);
+  let p = (m[1] ?? '').toLowerCase();
+  if (!p || p === 'band') p = tech === '5G' ? 'n' : tech === '4G' ? 'l' : tech === '3G' ? 'u' : tech === '2G' ? 'g' : '';
+  if (p === 'n' || p === 'nr') return MHZ_5G[n] ?? (n >= 1 && n <= 263 ? `n${n}` : null);
+  if (p === 'b') return n >= 1 && n <= 88 ? `B${n}` : null;
+  if (p === 'l' || p === 'lte') return MHZ_4G[n] ?? (n >= 1 && n <= 88 ? `B${n}` : null);
+  if (p === 'u' || p === 'umts' || p === 'wcdma') return [800, 850, 900, 1700, 1900, 2100].includes(n) ? `U${n}` : null;
+  if (p === 'dcs') return 'DCS1800';
+  if (p === 'pcs') return 'PCS1900';
+  if (p.endsWith('gsm') || p === 'g') return n === 1800 ? 'DCS1800' : n === 900 ? 'GSM900' : n === 850 ? 'GSM850' : n === 1900 ? 'PCS1900' : null;
+  return null;
+}
+
+/** Technology of a band name that carries it in its first letter, such as U900, L1800, B3, n78 or DCS1800. */
+export function techOfBand(raw: string): '2G' | '3G' | '4G' | '5G' | null {
+  const x = raw.trim();
+  if (/^(u|umts|wcdma)[ _-]?\d{3,4}/i.test(x)) return '3G';
+  if (/^(l|lte)[ _-]?\d{1,4}/i.test(x) || /^b\d{1,2}\b/i.test(x)) return '4G';
+  if (/^(n|nr)[ _-]?\d{1,4}/i.test(x)) return '5G';
+  if (/^(g|gsm|dcs|egsm|pcs)[ _-]?\d{3,4}/i.test(x)) return '2G';
+  return null;
+}
+
+/** Number of a network node, also when written as MRBTS-123 or RNC 7. */
+export function normalizeNodeId(raw: unknown): string {
+  const s = normalizeId(raw);
+  return /^[a-z][a-z ]*[-_ ]?(\d+)$/i.exec(s)?.[1] ?? s;
 }
 
 export function normalizeCellName(name: string): string {

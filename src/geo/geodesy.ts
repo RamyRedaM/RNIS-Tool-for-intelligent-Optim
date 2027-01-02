@@ -136,12 +136,15 @@ export function computeAdaptiveSiteRadii(
   for (const s of valid) idx.insert(s.lat, s.lon, s);
 
   for (const s of valid) {
-    const near = idx.queryRadius(s.lat, s.lon, 15000);
     let minD = Infinity;
-    for (const other of near) {
-      if (other.siteKey === s.siteKey) continue;
-      const d = haversineMeters(s.lat, s.lon, other.lat, other.lon);
-      if (d > 5 && d < minD) minD = d;
+    // Widen the search only until the nearest site is found. In a city 15 km would mean comparing everything with everything.
+    for (const reach of [500, 2500, 15000]) {
+      for (const other of idx.queryRadius(s.lat, s.lon, reach)) {
+        if (other.siteKey === s.siteKey) continue;
+        const d = haversineMeters(s.lat, s.lon, other.lat, other.lon);
+        if (d > 5 && d < minD) minD = d;
+      }
+      if (minD <= reach) break;
     }
     const r = Number.isFinite(minD) ? Math.max(80, Math.min(1500, minD * 0.45)) : 450;
     out.set(s.siteKey, r);

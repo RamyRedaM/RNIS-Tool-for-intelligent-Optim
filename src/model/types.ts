@@ -46,6 +46,8 @@ export interface Site {
   siteKey: string;
   siteCode: string;
   siteName: string;
+  /** Codes of the same place in other databases, for example one per technology. */
+  aliases?: string[];
   lat: number | null;
   lon: number | null;
   groundAltM?: number | null;

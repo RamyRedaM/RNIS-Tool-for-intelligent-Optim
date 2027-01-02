@@ -55,6 +55,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Site 360: {site.siteCode}</h1>
+          {site.aliases?.length ? <div className="text-xs text-slate-500">Also listed as {site.aliases.join(', ')}</div> : null}
           <div className="text-xs text-slate-500 tabular-nums">
             {site.siteName} · {site.lat?.toFixed(5) ?? '-'}, {site.lon?.toFixed(5) ?? '-'} · {site.region} / {site.cluster}
           </div>
@@ -76,7 +77,7 @@ export const Site360View: React.FC<Site360ViewProps> = ({
             onChange={e => onSelectSite(e.target.value)}
             className="h-8 px-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
           >
-            {project.sites.map(s => <option key={s.siteKey} value={s.siteKey}>{s.siteCode} {s.region}</option>)}
+            {project.sites.map(s => <option key={s.siteKey} value={s.siteKey}>{[s.siteCode, ...(s.aliases ?? [])].join(' / ')} {s.region}</option>)}
           </select>
         </div>
       </div>
