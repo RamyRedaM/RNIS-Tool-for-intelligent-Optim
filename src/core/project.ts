@@ -12,7 +12,7 @@ import { loadObjects, saveObjects } from '../dump/moStore';
  */
 
 export const RNIS_SCHEMA_VERSION = 2;
-export const RNIS_APP_VERSION = '2.8.0';
+export const RNIS_APP_VERSION = '2.8.1';
 
 interface ProjectManifest {
   schemaVersion: number;

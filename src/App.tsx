@@ -18,7 +18,7 @@ import { HomeView } from './ui/views/HomeView';
 import { ImportWizardView } from './ui/views/ImportWizardView';
 import { InventoryView } from './ui/views/InventoryView';
 import { DumpExplorerView } from './ui/views/DumpExplorerView';
-import { CorrelationView } from './ui/views/CorrelationView';
+import { CorrelationView, type DiffAction } from './ui/views/CorrelationView';
 import { KpiAnalyticsView } from './ui/views/KpiAnalyticsView';
 import { ProblemAreasView } from './ui/views/ProblemAreasView';
 import { RuleAuditView } from './ui/views/RuleAuditView';
@@ -233,7 +233,7 @@ export default function App() {
   }, [run]);
 
   const handleRecalculate = useCallback(async () => {
-    if (await analyse(projectRef.current, configRef.current)) showToast('KPIs, problem areas and rules were recalculated with the current settings.');
+    if (await analyse(projectRef.current, configRef.current)) { const p = projectRef.current; showToast(!p.kpiRawPoints.length && p.kpiSummaries.length ? 'Rules were recalculated. This project was saved without raw data, so its KPI results and problem areas stay as they were.' : 'KPIs, problem areas and rules were recalculated with the current settings.'); }
   }, [analyse, showToast]);
 
   /** Store an import, then calculate everything that depends on it. */
@@ -256,7 +256,7 @@ export default function App() {
     showToast(`Loaded the ${kind} demo network (${demo.sites.length} sites, ${demo.cells.length} cells).`);
   }, [config, okToReplace, showToast]);
 
-  const handleResolveDiff = useCallback((corId: string, field: string, action: 'accepted_dump' | 'kept_csdb' | 'flagged') => {
+  const handleResolveDiff = useCallback((corId: string, field: string, action: DiffAction) => {
     setProject((prev) => resolveDiff(prev, corId, field, action, config));
   }, [config]);
 
@@ -545,10 +545,10 @@ export default function App() {
             />
           )}
           {activeView === 'dump' && (
-            <DumpExplorerView project={project} onVerifyParam={handleVerifyParam} />
+            <DumpExplorerView filters={filters} project={project} onVerifyParam={handleVerifyParam} />
           )}
           {activeView === 'correlation' && (
-            <CorrelationView project={project} onResolveDiff={handleResolveDiff} />
+            <CorrelationView filters={filters} project={project} onResolveDiff={handleResolveDiff} />
           )}
           {activeView === 'kpi' && (
             <KpiAnalyticsView
@@ -563,6 +563,7 @@ export default function App() {
           )}
           {activeView === 'areas' && (
             <ProblemAreasView
+              filters={filters}
               config={config}
               project={project}
               onSelectArea={handleSelectArea}
@@ -571,6 +572,7 @@ export default function App() {
           )}
           {activeView === 'rules' && (
             <RuleAuditView
+              filters={filters}
               project={project}
               config={config}
               onUpdateConfig={handleUpdateConfig}

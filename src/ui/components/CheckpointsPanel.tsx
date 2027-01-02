@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { DEFAULT_CONFIG, validateConfigSection, type KpiCatalogEntry, type RnisConfig } from '../../config/defaults';
 import type { Checkpoint, CheckpointGroup, CheckpointTech } from '../../config/checkpoints';
@@ -9,6 +9,7 @@ import { RULE_CATALOG } from '../../rules/engine';
 import { SON_FUNCTION_BY_ID } from '../../son/catalog';
 
 interface Props {
+  topTech: CheckpointTech | 'ALL';
   project: ProjectState;
   config: RnisConfig;
   onUpdateConfig: (next: RnisConfig) => void;
@@ -41,8 +42,9 @@ const fromDraft = (d: Draft, config: RnisConfig): RnisConfig => ({
   kpiCatalog: config.kpiCatalog.map((k) => { const l = d.limits[k.id]; return l ? { ...k, good: num(l.good), bad: num(l.bad), warning: num(l.bad), critical: num(l.critical) } : k; }),
 });
 
-export const CheckpointsPanel: React.FC<Props> = ({ project, config, onUpdateConfig, onReview, onSelectCell, onOpenKpi, onOpenSon }) => {
-  const [tech, setTech] = useState<CheckpointTech | 'ALL'>('ALL');
+export const CheckpointsPanel: React.FC<Props> = ({ topTech, project, config, onUpdateConfig, onReview, onSelectCell, onOpenKpi, onOpenSon }) => {
+  const [tech, setTech] = useState<CheckpointTech | 'ALL'>(topTech);
+  useEffect(() => setTech(topTech), [topTech]); // the top bar filter selects the same technology here
   const [status, setStatus] = useState<'ALL' | 'open' | CheckStatus>('ALL');
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);

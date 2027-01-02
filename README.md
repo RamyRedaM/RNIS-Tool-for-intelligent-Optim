@@ -8,16 +8,16 @@
 
 **Local-First, Zero-Install RF & RAN Optimization Workbench for 2G · 3G · 4G LTE · 5G NR**
 
-**Current Reference Version:** `v2.8.0` · **Project Schema:** `v2` · **Release Date:** January 2, 2027 · **License:** [Apache 2.0](./LICENSE)
+**Current Reference Version:** `v2.8.1` · **Project Schema:** `v2` · **Release Date:** January 2, 2027 · **License:** [Apache 2.0](./LICENSE)
 
 <br />
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.8.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.8.1)](./releases/RNIS-offline.html)
 
 *Single-file desktop browser application · Zero installation · 100% offline · Double-click to launch*
 
 <sub>
-  <a href="./releases/RNIS-v2.8.0.html">Archived Snapshot (<code>v2.8.0</code>)</a> ·
+  <a href="./releases/RNIS-v2.8.1.html">Archived Snapshot (<code>v2.8.1</code>)</a> ·
   <a href="./releases/RNIS-online-map.html">Online Map Edition (Google Satellite)</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
   <a href="./LICENSE">Apache 2.0 License</a>
@@ -26,13 +26,13 @@
 <br />
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.8.0-C8102E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.8.1-C8102E?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-640716?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-990F24?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
 ![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-1D1D1F?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-262%20%2B%20160%20browser-248A3D?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-272%20%2B%20160%20browser-248A3D?style=flat-square)
 
 </div>
 
@@ -91,6 +91,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 | Version | New features |
 | :--- | :--- |
+| **v2.8.1** | **Full QA audit:** the technology filter and the search in the top bar now work on every result screen, decisions can be undone, every settings section is checked before it is applied, and settings without any effect are gone. No change to the calculations. |
 | **v2.8.0** | **Data check after the smart import:** 28 checkpoints look for spaces, misspelt values, text in number columns, impossible values, wrong coordinates and repeated rows. Clear errors are corrected, doubtful ones are suggested, and every change is listed. |
 | **v2.7.0** | **Smart import of site databases:** columns are recognised by their contents and their name, in any order, with other or misspelt names, and even without a header row. Site codes of 3G, 4G and 5G databases are joined into one place. Faster map. |
 | **v2.6.0** | **Large dumps:** 3G, 4G and 5G dumps load together without closing the browser tab. Better reading of 5G cells, cells listed under two controllers stay visible, and notes explain what a dump does not contain. |
@@ -395,7 +396,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.8.0`** *(current)* | `v2` | 2027-01-02 | Data check of imported site databases | [`releases/RNIS-v2.8.0.html`](./releases/RNIS-v2.8.0.html), [online map](./releases/RNIS-v2.8.0-online-map.html) |
+| **`v2.8.1`** *(current)* | `v2` | 2027-01-02 | Full QA audit: filters on every screen, undo, stricter settings | [`releases/RNIS-v2.8.1.html`](./releases/RNIS-v2.8.1.html), [online map](./releases/RNIS-v2.8.1-online-map.html) |
+| `v2.8.0` | `v2` | 2027-01-02 | Data check of imported site databases | [`releases/RNIS-v2.8.0.html`](./releases/RNIS-v2.8.0.html), [online map](./releases/RNIS-v2.8.0-online-map.html) |
 | `v2.7.0` | `v2` | 2027-01-02 | Smart import of any site database layout, one place per site, faster map | [`releases/RNIS-v2.7.0.html`](./releases/RNIS-v2.7.0.html), [online map](./releases/RNIS-v2.7.0-online-map.html) |
 | `v2.6.0` | `v2` | 2027-01-02 | Compact storage for large dumps, corrected reading of 5G and duplicate cells, dump notes | [`releases/RNIS-v2.6.0.html`](./releases/RNIS-v2.6.0.html), [online map](./releases/RNIS-v2.6.0-online-map.html) |
 | `v2.5.1` | `v2` | 2027-01-01 | Crimson design and logo in both editions, Apache 2.0 license | [`releases/RNIS-v2.5.1.html`](./releases/RNIS-v2.5.1.html), [online map](./releases/RNIS-v2.5.1-online-map.html) |
@@ -457,15 +459,26 @@ The two files in `releases/` never contain a key, and the build stops if one is 
 
 ## Simulations & Test Results
 
-Results for `v2.8.0` on 2027-01-02. All data in this repository is synthetic.
+Results for `v2.8.1` on 2027-01-02. All data in this repository is synthetic.
 
 | Suite | Result |
 | :--- | :--- |
-| Automated tests (`npm test`) | 262 of 262 passed |
+| Automated tests (`npm test`) | 272 of 272 passed |
 | Browser audit, opened from `file://` in Chromium | 160 of 160 passed |
 | Online map edition, with a stand-in for Google | 22 of 22 passed |
 | Large synthetic dump: 50,000 cells, 700 parameters each, 1.4 GB (`tests/browser/large_dump.py`) | 4 of 4 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
+
+### Simulation 0: every input changes its output
+
+| Scenario | Result |
+| :--- | :--- |
+| Every field of every KPI, checkpoint, band, dictionary entry and column synonym changed one by one | Every field changes a result |
+| Every option of the import wizard, the export, the settings and the top bar, used on the screen | Every option changes a result |
+| Same inputs in v2.7.0 and v2.8.1, 8 settings sets on 5 networks | 559 of 559 results identical |
+| 417 random networks with random settings and damaged data | No crash, same result twice, totals agree |
+| 2,170 random actions on the screen | No error |
+| Wrong values in every settings section | Refused with a reason |
 
 ### Simulation 1: demo networks
 
@@ -547,6 +560,10 @@ npm test
 npm run build:offline
 python3 tests/browser/online_map.py
 python3 tests/browser/audit.py    # needs Playwright and openpyxl
+python3 tests/browser/inputs.py            # every option of the export, settings and top bar
+python3 tests/browser/import_options.py    # every option of the import wizard
+python3 tests/browser/random_use.py 1 150  # random use, with seed and seconds
+node --import tsx tests/random-scenarios.ts 1 120
 ```
 
 ### Known limits
@@ -562,7 +579,7 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2027-01-02, version `v2.8.0`.
+Status on 2027-01-02, version `v2.8.1`.
 
 | | Done | Started | Needs real files | Not started | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -588,11 +605,12 @@ Status on 2027-01-02, version `v2.8.0`.
 | | | One place for the site codes of all technologies | ✅ Done | Shown in Site 360 |
 | | | Faster map for dense networks | ✅ Done | |
 | **2.8** | | Data check of imported site databases | ✅ Done | Tested with one invented error per checkpoint |
+| | | Full QA audit of every input and function | ✅ Done | Scripts are in `tests` |
 | **2.9** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | SON can already compare PCI, root sequence and area code with a saved baseline |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | Checkpoints cover KPIs and rules, not parameter targets |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
-| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 262 unit and 160 browser checks are written, the GitHub workflow is missing |
+| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 272 unit and 160 browser checks are written, the GitHub workflow is missing |
 | | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | SON reads handover statistics per relation, but KPI Analytics does not show them yet |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
@@ -651,6 +669,6 @@ limitations under the License.
 
 <br />
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.8.0`** · Licensed under **Apache 2.0**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.8.1`** · Licensed under **Apache 2.0**
 
 </div>

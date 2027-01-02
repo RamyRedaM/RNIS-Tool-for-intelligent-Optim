@@ -31,12 +31,12 @@ const S = 'engineering default, not 3GPP';
 /** Success or failure ratio from two counters. */
 const ratio = (id: string, name: string, tech: CheckpointTech, family: string, num: string, den: string, good: number, bad: number, critical: number, reference: string, weight = 0): K => ({
   id, name, tech, family, formula: `100 * DIV(${num}, ${den})`, numerator: num, denominator: den, vendorBinding: '', unit: '%', direction: good > critical ? 'higher_better' : 'lower_better',
-  good, warning: bad, bad, critical, minSamples: 50, weight, aggregation: 'ratio_from_counters', reference, thresholdSource: S,
+  good, bad, critical, minSamples: 50, weight, aggregation: 'ratio_from_counters', reference, thresholdSource: S,
 });
 /** Ready-made value, averaged over the period. */
 const level = (id: string, name: string, tech: CheckpointTech, family: string, field: string, unit: K['unit'], good: number, bad: number, critical: number, reference: string, weight = 0): K => ({
   id, name, tech, family, formula: field, numerator: '', denominator: '', vendorBinding: '', unit, direction: good > critical ? 'higher_better' : 'lower_better',
-  good, warning: bad, bad, critical, minSamples: 0, weight, aggregation: 'mean', reference, thresholdSource: S,
+  good, bad, critical, minSamples: 0, weight, aggregation: 'mean', reference, thresholdSource: S,
 });
 
 /**

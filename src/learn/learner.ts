@@ -403,7 +403,8 @@ function fit(p: ColumnProfile, f: string, c: Ctx): Fit {
       const worded = share(p.values, v => /[a-z]/i.test(v));
       return { v: 0.97, own: worded > 0.8 ? 0.9 : undefined, why: 'band names' };
     }
-    case 'carrierLabel': return p.distinct <= 60 && p.distinct > 1 && text > 0.5 && share(p.values, v => bandOfText(v, c.tech) !== null) > 0.6 ? { v: 0.8 } : { v: 0.1 };
+    case 'carrierLabel': if (p.distinct <= 12 && share(p.values, v => /^(?:[a-z]{1,8}[ _-]?)\d{1,2}$/i.test(v)) >= 0.9) return { v: 0.5 }; // F1, C2, Carrier 1
+      return p.distinct <= 60 && p.distinct > 1 && text > 0.5 && share(p.values, v => bandOfText(v, c.tech) !== null) > 0.6 ? { v: 0.8 } : { v: 0.1 };
     case 'tech': {
       if (share(p.values, techWord) < 0.95) return { v: 0.05, why: 'the values are not technologies' };
       const t = new Set(p.values.map(techOfText));

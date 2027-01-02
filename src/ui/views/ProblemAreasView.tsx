@@ -2,18 +2,21 @@ import React from 'react';
 import { MapPin, Download } from 'lucide-react';
 import type { RnisConfig } from '../../config/defaults';
 import { Pager, usePages } from '../components/Pager';
+import { FilterNote, matchingKeys } from '../components/TopFilter';
 import type { ProjectState } from '../../model/types';
-import type { ViewId } from '../types';
+import type { AppFilters, ViewId } from '../types';
 
 interface ProblemAreasViewProps {
   project: ProjectState;
+  filters: AppFilters;
   onSelectArea: (areaId: string) => void;
   onNavigate: (view: ViewId) => void;
   config: RnisConfig;
 }
 
-export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onSelectArea, onNavigate, config }) => {
-  const pg = usePages(project.problemAreas, 25);
+export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, filters, onSelectArea, onNavigate, config }) => {
+  const areas = React.useMemo(() => { const keys = matchingKeys(project.cells, filters); return keys ? project.problemAreas.filter(a => a.cellKeys.some(k => keys.has(k))) : project.problemAreas; }, [project.problemAreas, project.cells, filters]);
+  const pg = usePages(areas, 25, `${filters.tech}${filters.search}`);
   const rulesByCell = React.useMemo(() => {
     const m = new Map<string, Set<string>>();
     for (const v of project.violations) if (!v.excepted) for (const c of v.cells) { const s = m.get(c) ?? new Set<string>(); s.add(v.ruleId); m.set(c, s); }
@@ -26,6 +29,7 @@ export const ProblemAreasView: React.FC<ProblemAreasViewProps> = ({ project, onS
         <p className="text-xs text-slate-500">Groups degraded sites by distance, then checks how many sites inside the group are really degraded.</p>
       </div>
 
+      <FilterNote filters={filters} shown={areas.length} total={project.problemAreas.length} what="problem areas" />
       {project.problemAreas.length === 0 ? (
         <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded text-sm text-slate-500">
           No spatial problem areas detected. Load a faulty demo or import KPIs to run classification.
