@@ -461,11 +461,11 @@ const FIELD_KEYS: Record<string, { lte?: keyof LteParams; nr?: keyof NrParams; u
   'BW (MHz)': { lte: 'dlBwMHz', nr: 'bwMHz' }, PSC: { umts: 'psc' }, LAC: { umts: 'lac' }, UARFCN: { umts: 'uarfcnDl' },
 };
 
-export function resolveDiff(project: ProjectState, corId: string, field: string, action: 'accepted_dump' | 'kept_csdb' | 'flagged', config: RnisConfig): ProjectState {
+export function resolveDiff(project: ProjectState, corId: string, field: string, action: 'accepted_dump' | 'kept_csdb' | 'flagged' | 'reopened', config: RnisConfig): ProjectState {
   const rec = project.correlations.find(c => c.id === corId);
   const diff = rec?.diffs.find(d => d.field === field);
   if (!rec || !diff) return project;
-  const correlations = project.correlations.map(c => (c.id !== corId ? c : { ...c, diffs: c.diffs.map(d => (d.field === field ? { ...d, resolution: action } : d)) }));
+  const correlations = project.correlations.map(c => (c.id !== corId ? c : { ...c, diffs: c.diffs.map(d => (d.field === field ? { ...d, resolution: action === 'reopened' ? undefined : action } : d)) }));
   const cells = project.cells.map(cell => {
     if (cell.cellKey !== rec.cellKey) return cell;
     const kept = new Set(cell.keptCsdbKeys ?? []);
@@ -473,8 +473,10 @@ export function resolveDiff(project: ProjectState, corId: string, field: string,
     const key = String(k?.lte ?? k?.nr ?? k?.umts ?? field);
     if (action === 'kept_csdb') kept.add(key); else kept.delete(key);
     let next: Cell = { ...cell, keptCsdbKeys: [...kept] };
-    if (action !== 'accepted_dump') return next;
-    const v = diff.dumpValue;
+    // Undo puts the database value back when the dump value had replaced it
+    const undo = action === 'reopened' && diff.resolution === 'accepted_dump';
+    if (action !== 'accepted_dump' && !undo) return next;
+    const v = undo ? diff.csdbValue : diff.dumpValue;
     if (k?.lte && next.lte) next = { ...next, lte: { ...next.lte, [k.lte]: v } };
     if (k?.nr && next.nr) next = { ...next, nr: { ...next.nr, [k.nr]: v } };
     if (k?.umts && next.umts) next = { ...next, umts: { ...next.umts, [k.umts]: v } };
@@ -712,9 +714,11 @@ export function runAnalysis(project: ProjectState, config: RnisConfig, progress:
   progress(0, 4, 'Matching CSDB and dump');
   const p = recorrelate(project, config);
   progress(1, 4, 'Calculating KPIs');
-  const kpi = analyzeKpis(p.cells, p.kpiRawPoints, config.kpiCatalog, kpiOptions(config));
+  // A project saved without raw data keeps its KPI results. There is nothing to calculate them from
+  const keep = !p.kpiRawPoints.length && p.kpiSummaries.length > 0;
+  const kpi = keep ? { summaries: p.kpiSummaries, worstCells: p.worstCells } : analyzeKpis(p.cells, p.kpiRawPoints, config.kpiCatalog, kpiOptions(config));
   progress(2, 4, 'Classifying problem areas');
-  const areas = classifyProblemAreas(p.sites, p.cells, kpi.summaries, config.kpiCatalog, config.ruleParams, p.kpiRawPoints);
+  const areas = keep ? p.problemAreas : classifyProblemAreas(p.sites, p.cells, kpi.summaries, config.kpiCatalog, config.ruleParams, p.kpiRawPoints);
   progress(3, 4, 'Checking planning rules');
   const rules = evaluateRules(p.sites, auditCells(p.cells, config), p.relations, config, p.ruleExceptions);
   const links = computeRuleKpiLinks(rules.violations, kpi.summaries, config.kpiCatalog, 5, rules.cellsByRule);

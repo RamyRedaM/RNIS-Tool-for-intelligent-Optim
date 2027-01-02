@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AlertTriangle, Download, FileCode2, FileSpreadsheet, Trash2, X } from 'lucide-react';
 import type { SonChangeItem, SonRunResult } from '../../../model/types';
 import { SON_FUNCTION_BY_ID } from '../../../son/catalog';
@@ -29,6 +29,7 @@ export const SonQueueDrawer: React.FC<SonQueueDrawerProps> = ({
   onClearQueue,
   onNotify,
 }) => {
+  useEffect(() => { if (!open) return; const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [open, onClose]);
   if (!open) return null;
 
   const conflicts = detectSonQueueConflicts(queue);

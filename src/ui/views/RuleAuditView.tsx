@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Play, ShieldCheck } from 'lucide-react';
 import type { RnisConfig } from '../../config/defaults';
-import { countFindings, MAX_STORED_PER_RULE } from '../../rules/engine';
+import { countFindings, MAX_STORED_PER_RULE, ruleScopeTech, RULE_CATALOG } from '../../rules/engine';
 import { Pager, usePages } from '../components/Pager';
 import { CheckpointsPanel } from '../components/CheckpointsPanel';
+import { FilterNote, matchingKeys } from '../components/TopFilter';
+import type { AppFilters } from '../types';
 import type { CheckpointReview, ProjectState, RuleBasis } from '../../model/types';
 
 interface RuleAuditViewProps {
   project: ProjectState;
+  filters: AppFilters;
   onRunRules: () => void;
   onSelectViolation: (vioId: string) => void;
   onAddException: (vioId: string, reason: string, expiryDate: string) => void;
@@ -20,7 +23,7 @@ interface RuleAuditViewProps {
   onOpenSon: () => void;
 }
 
-export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRules, onSelectViolation, onAddException, onRemoveException, config, onUpdateConfig, onReviewCheckpoint, onSelectCell, onOpenKpi, onOpenSon }) => {
+export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, filters, onRunRules, onSelectViolation, onAddException, onRemoveException, config, onUpdateConfig, onReviewCheckpoint, onSelectCell, onOpenKpi, onOpenSon }) => {
   const [tab, setTab] = useState<'checkpoints' | 'findings' | 'coverage' | 'kpi_link'>('checkpoints');
   const [basisFilter, setBasisFilter] = useState<RuleBasis | 'ALL'>('ALL');
   const [techFilter, setTechFilter] = useState<string>('ALL');
@@ -30,14 +33,18 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
   const [reason, setReason] = useState('');
   const [expiry, setExpiry] = useState('');
 
+  const keys = useMemo(() => matchingKeys(project.cells, filters), [project.cells, filters]);
+  const inTech = (id: string) => filters.tech === 'ALL' || ruleScopeTech(id, RULE_CATALOG.find(r => r.id === id)?.tech ?? '4G') === filters.tech;
+  const coverage = project.ruleSummaries.filter(s => inTech(s.ruleId)), links = project.ruleKpiLinks.filter(l => inTech(l.ruleId));
   const findings = useMemo(() => project.violations.filter(v => {
+    if (keys && !v.cells.some(c => keys.has(c))) return false;
     if (basisFilter !== 'ALL' && v.basis !== basisFilter) return false;
     if (techFilter !== 'ALL' && v.tech !== techFilter) return false;
     if (sevFilter !== 'ALL' && v.severity !== sevFilter) return false;
     if (ruleFilter !== 'ALL' && v.ruleId !== ruleFilter) return false;
     return true;
-  }), [project.violations, basisFilter, techFilter, sevFilter, ruleFilter]);
-  const pg = usePages(findings, 100, `${basisFilter}${techFilter}${sevFilter}${ruleFilter}`);
+  }), [project.violations, keys, basisFilter, techFilter, sevFilter, ruleFilter]);
+  const pg = usePages(findings, 100, `${filters.tech}${filters.search}${basisFilter}${techFilter}${sevFilter}${ruleFilter}`);
   const activeCount = countFindings(project.ruleSummaries);
   const notListed = project.ruleSummaries.filter(s => s.notListed);
   const ruleIds = useMemo(() => [...new Set(project.violations.map(v => v.ruleId))].sort(), [project.violations]);
@@ -81,7 +88,9 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
       </div>
 
       {tab === 'checkpoints' && project.resultsStale && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">Data or settings changed. KPI limits already use the new values. Press Recalculate to refresh rule findings and new imports.</div>}
-      {tab === 'checkpoints' && <CheckpointsPanel project={project} config={config} onUpdateConfig={onUpdateConfig} onReview={onReviewCheckpoint} onSelectCell={onSelectCell} onOpenKpi={onOpenKpi} onOpenSon={onOpenSon} />}
+      {tab === 'checkpoints' && <CheckpointsPanel topTech={filters.tech} project={project} config={config} onUpdateConfig={onUpdateConfig} onReview={onReviewCheckpoint} onSelectCell={onSelectCell} onOpenKpi={onOpenKpi} onOpenSon={onOpenSon} />}
+      {tab === 'findings' && <FilterNote filters={filters} shown={findings.length} total={project.violations.length} what="findings" />}
+      {(tab === 'coverage' || tab === 'kpi_link') && filters.tech !== 'ALL' && <div className="text-xs text-slate-500">Top bar filter: rules for {filters.tech}.</div>}
       {tab === 'findings' && notListed.length > 0 && <div className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">All findings are counted, but only the first {MAX_STORED_PER_RULE.toLocaleString()} per rule are listed. This applies to {notListed.map(s => s.ruleId).join(', ')}.</div>}
       {tab === 'findings' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-x-auto">
@@ -153,7 +162,7 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
-              {project.ruleSummaries.map(s => (
+              {coverage.map(s => (
                 <tr key={s.ruleId}>
                   <td className="px-3 py-2"><input type="checkbox" aria-label={`Use rule ${s.ruleId}`} checked={!config.analysis.disabledRules.includes(s.ruleId)} onChange={e => toggleRule(s.ruleId, e.target.checked)} /></td>
                   <td className="px-3 py-2 font-mono font-medium">{s.ruleId}</td>
@@ -171,7 +180,7 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
 
       {tab === 'kpi_link' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded overflow-x-auto">
-          {project.ruleKpiLinks.length === 0 ? (
+          {links.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">Insufficient overlapping violation and degraded-KPI cells for lift statistics.</div>
           ) : (
             <table className="w-full text-xs">
@@ -186,7 +195,7 @@ export const RuleAuditView: React.FC<RuleAuditViewProps> = ({ project, onRunRule
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
-                {project.ruleKpiLinks.map((l, idx) => (
+                {links.map((l, idx) => (
                   <tr key={idx}>
                     <td className="px-3 py-2 font-mono font-medium">{l.ruleId}</td>
                     <td className="px-3 py-2 font-mono">{l.kpiId}</td>

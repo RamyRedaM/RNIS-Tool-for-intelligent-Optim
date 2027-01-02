@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { DEFAULT_CONFIG, validateConfigSection, type RnisConfig } from '../../config/defaults';
 import { isValidTimeZone } from '../../core/pipeline';
 import { evaluateExpression, exprFields } from '../../core/expr';
@@ -34,6 +34,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConf
   };
   const open = (s: typeof section) => { setSection(s); setMsg(null); load(s, config); };
   const save = (next: RnisConfig) => { onUpdateConfig(next); setMsg({ ok: true, lines: ['Saved. Press Recalculate in the top bar to refresh the results.'] }); };
+
+  const changed = section === 'general' ? JSON.stringify(general) !== JSON.stringify({ ...config.analysis, ...config.ui, defaultTimeZone: config.defaultTimeZone, azimuthDeclinationDeg: String(config.azimuthDeclinationDeg) })
+    : section === 'ruleParams' ? Object.entries(config.ruleParams).some(([k, v]) => params[k]?.trim() === '' || Number(params[k]) !== v) : text !== JSON.stringify(config[section], null, 2);
+  useEffect(() => { if (changed) setMsg(null); }, [general, params, text]);
 
   const apply = () => {
     if (section === 'general') {
@@ -106,7 +110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConf
         {section === 'kpiCatalog' && <p className="text-slate-500">To use vendor counters, set vendorBinding, for example <code>num=COUNTER_A; den=COUNTER_A+COUNTER_B</code>, or <code>value=COLUMN</code> for a ready-made KPI.</p>}
         <div className="flex items-start justify-between gap-3">
           <div role="status" className={msg?.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}>{msg?.lines.slice(0, 8).map((l, i) => <div key={i}>{l}</div>)}</div>
-          <div className="flex gap-2 shrink-0"><button onClick={reset} className="h-8 px-3 border border-slate-200 dark:border-slate-700 rounded">Reset Section</button><button onClick={apply} className="h-8 px-3 bg-[var(--rnis-accent)] text-white rounded font-medium">Apply Changes</button></div>
+          {!msg && changed && <div data-testid="not-applied" className="text-amber-700 dark:text-amber-400">Not applied yet. Press Apply Changes.</div>}<div className="flex gap-2 shrink-0"><button onClick={reset} className="h-8 px-3 border border-slate-200 dark:border-slate-700 rounded">Reset Section</button><button onClick={apply} className="h-8 px-3 bg-[var(--rnis-accent)] text-white rounded font-medium">Apply Changes</button></div>
         </div>
       </div>
 

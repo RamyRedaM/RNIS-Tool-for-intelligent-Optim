@@ -1,4 +1,5 @@
 import { cellArea, cellCarrier, cellCode } from '../../model/cellFields';
+import { cellMatches } from '../components/TopFilter';
 import React, { useMemo, useState } from 'react';
 import { Download } from 'lucide-react';
 import { downloadBlob, escapeCsvCell } from '../../core/security';
@@ -20,13 +21,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ project, filters, 
   const pageSize = 50;
 
   const filtered = useMemo(() => {
-    const q = filters.search.trim().toLowerCase();
-    const list = project.cells.filter((c) => {
-      if (filters.tech !== 'ALL' && c.tech !== filters.tech) return false;
-      if (!q) return true;
-      const pci = String(cellCode(c) ?? '');
-      return c.cellName.toLowerCase().includes(q) || c.siteCode.toLowerCase().includes(q) || (c.mrbtsId || c.wbtsId || '').includes(q) || pci === q;
-    });
+    const list = project.cells.filter((c) => cellMatches(c, filters));
     list.sort((a, b) => {
       const getV = (c: Cell) => sortField === 'pci' ? (Number(cellCode(c) ?? -1)) : (c[sortField] ?? '');
       const va = getV(a), vb = getV(b);

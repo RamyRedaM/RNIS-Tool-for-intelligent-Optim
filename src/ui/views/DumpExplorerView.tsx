@@ -1,30 +1,35 @@
 import React, { useMemo, useState } from 'react';
 import { Pager, usePages } from '../components/Pager';
 import { PackedObject } from '../../dump/moStore';
+import { classifyObjectClass } from '../../dump/nokiaRaml';
+import type { AppFilters } from '../types';
 import type { ProjectState } from '../../model/types';
 
 interface DumpExplorerViewProps {
   project: ProjectState;
   onVerifyParam: (field: string) => void;
+  filters: AppFilters;
 }
 
-export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onVerifyParam }) => {
+export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onVerifyParam, filters }) => {
   const [tab, setTab] = useState<'objects' | 'resolver'>('resolver');
   const [query, setQuery] = useState('');
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const x of project.mos) m.set(x.class, (m.get(x.class) ?? 0) + 1); return m; }, [project.mos]);
-  const classes = useMemo(() => [...counts.keys()].sort(), [counts]);
+  const classes = useMemo(() => [...counts.keys()].filter(c => filters.tech === 'ALL' || [filters.tech, 'common', 'other'].includes(classifyObjectClass(c))).sort(), [counts, filters.tech]);
+  const own = filters.tech === '4G' ? 'lte.' : filters.tech === '5G' ? 'nr.' : filters.tech === '3G' ? 'umts.' : filters.tech === '2G' ? 'gsm.' : '';
+  const params = project.paramResolver.filter(p => p.field.startsWith(own));
   const [selectedClass, setSelectedClass] = useState<string>(classes[0] || '');
   const activeClass = selectedClass && classes.includes(selectedClass) ? selectedClass : (classes[0] || '');
 
   const classMos = useMemo(
     () => {
-      const q = query.trim().toLowerCase();
+      const q = query.trim().toLowerCase(), top = filters.search.trim().toLowerCase();
       const memo = new Map();
-      return project.mos.filter(m => m.class === activeClass && (!q || m.dn.toLowerCase().includes(q) || (m instanceof PackedObject ? m.matches(q, memo) : Object.entries(m.params).some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q)))));
+      return project.mos.filter(m => m.class === activeClass && (!top || m.dn.toLowerCase().includes(top) || Object.values(m.params).some(v => v.toLowerCase().includes(top))) && (!q || m.dn.toLowerCase().includes(q) || (m instanceof PackedObject ? m.matches(q, memo) : Object.entries(m.params).some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q)))));
     },
-    [project.mos, activeClass, query]
+    [project.mos, activeClass, query, filters.search]
   );
-  const pg = usePages(classMos, 50, activeClass + query);
+  const pg = usePages(classMos, 50, activeClass + query + filters.search);
 
   return (
     <div className="p-5 space-y-4">
@@ -58,7 +63,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 tabular-nums">
-              {project.paramResolver.map(p => (
+              {params.map(p => (
                 <tr key={p.field}>
                   <td className="px-3 py-2 font-mono font-medium">{p.field}</td>
                   <td className="px-3 py-2 font-mono text-slate-600 dark:text-slate-400">{p.selectedClass}.{p.selectedParam}</td>
@@ -119,6 +124,7 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
                 ))}
               </tbody>
             </table>
+            {pg.total === 0 && <div className="p-8 text-center text-xs text-slate-500">No object matches this filter{filters.search.trim() ? ` and the search "${filters.search.trim()}" in the top bar` : ''}.</div>}
             <Pager page={pg.page} pages={pg.pages} total={pg.total} onPage={pg.setPage} />
           </div>
         </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { cellMatches } from '../components/TopFilter';
 import { ZoomIn, ZoomOut, RotateCcw, Upload, Globe, Layers, Maximize2 } from 'lucide-react';
 import type { RnisConfig } from '../../config/defaults';
 import { buildSectorRingPolygon, computeAdaptiveSiteRadii, geoJsonLines, haversineMeters, robustBounds } from '../../geo/geodesy';
@@ -82,19 +83,17 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => obs.disconnect();
   }, []);
 
-  const visibleCells = useMemo(
+  const techCells = useMemo(
     () => project.cells.filter(c => c.lat !== null && c.lon !== null && Math.abs(c.lat) <= 90 && Math.abs(c.lon) <= 180 && (filters.tech === 'ALL' || c.tech === filters.tech)),
     [project.cells, filters.tech]
   );
 
-  const visibleSiteCount = useMemo(
-    () => project.sites.filter(s => s.lat !== null && s.lon !== null && Math.abs(s.lat) <= 90 && Math.abs(s.lon) <= 180).length,
-    [project.sites]
-  );
+  const visibleCells = useMemo(() => (filters.search.trim() ? techCells.filter(c => cellMatches(c, filters)) : techCells), [techCells, filters]);
+  const visibleSiteCount = useMemo(() => new Set(visibleCells.map(c => c.siteKey)).size, [visibleCells]);
 
   const { bounds, outside } = useMemo(
-    () => robustBounds(visibleCells.map(c => ({ lat: c.lat!, lon: c.lon! }))) ?? { bounds: { minLat: config.countryBounds.latMin, maxLat: config.countryBounds.latMax, minLon: config.countryBounds.lonMin, maxLon: config.countryBounds.lonMax }, outside: 0 },
-    [visibleCells, config.countryBounds]
+    () => robustBounds(techCells.map(c => ({ lat: c.lat!, lon: c.lon! }))) ?? { bounds: { minLat: config.countryBounds.latMin, maxLat: config.countryBounds.latMax, minLon: config.countryBounds.lonMin, maxLon: config.countryBounds.lonMax }, outside: 0 },
+    [techCells, config.countryBounds]
   );
   const home = { lat: (bounds.minLat + bounds.maxLat) / 2, lon: (bounds.minLon + bounds.maxLon) / 2, zoom: 1 };
   const cur = view ?? home;
@@ -509,6 +508,7 @@ export const MapView: React.FC<MapViewProps> = ({
           {/* Quick area chips bottom-left */}
           <div className="absolute bottom-3 left-3 bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 rounded p-2.5 text-[11px] space-y-1 max-w-xs">
             <div className="font-semibold text-slate-800 dark:text-slate-200">Offline Vector Map ({visibleCells.length} cells)</div>
+            {filters.search.trim() && <div className="text-slate-500">Only cells that match "{filters.search.trim()}"</div>}
             <div className="text-slate-500">Low bands outside, high bands inside. Symbols only, not RF coverage.</div>
             {!googleMapsBuild && <div className="text-slate-500">For satellite imagery, use the online map edition of this tool, or export a KMZ for Google Earth.</div>}
             {outside > 0 && <div className="text-amber-600">{outside} cell(s) lie far away from the network. Check their coordinates.</div>}

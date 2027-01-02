@@ -9,6 +9,27 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.8.1] - 2027-01-02
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.8.1.html` · **Online Map Edition:** `releases/RNIS-v2.8.1-online-map.html`
+
+### Fixed
+- The technology filter and the search in the top bar had no effect in Problem Areas, Rule Audit, Correlation and Dump Explorer, and the search had none on the offline map. They now work there, and a line says how many rows are shown.
+- Recalculating a project that was saved as "lite" deleted its KPI results. They are now kept.
+- Settings accepted wrong values in band tables, Nokia parameters, synonyms, patterns and parts of the KPI catalog. Each section is now checked, and the message names the entry.
+- A column with carrier labels such as `F1` was refused, even with a known name.
+
+### Added
+- Undo for a decision in Correlation.
+- Settings say when an edit has not been applied yet.
+- Escape closes the SON change queue.
+- Test scripts for every input, for random scenarios and for random use of the screen.
+
+### Removed
+- Settings that never changed a result: the KPI field `warning` (the Warning class is the range between Good and Bad), `releaseFrom`, `releaseTo`, `fUlLow` and `nOffsUl`. Older projects open without them.
+
+---
+
 ## [v2.8.0] - 2027-01-02
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.8.0.html` · **Online Map Edition:** `releases/RNIS-v2.8.0-online-map.html`
