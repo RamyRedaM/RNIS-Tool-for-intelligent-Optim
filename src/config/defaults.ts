@@ -119,6 +119,7 @@ export interface RnisConfig {
   ruleParams: {
     maxNeighborDistanceKm: number;
     indoorNeighborDistanceKm: number;
+    siteGroupDistanceM: number;
     isdMultiplier: number;
     overshootTaIsdRatio: number;
     farRelationKmUrban: number;
@@ -209,7 +210,7 @@ export const DEFAULT_SYNONYMS: Record<string, string[]> = {
   mrbtsId: ['mrbts', 'mrbts_id', 'mrbtsid', 'mr_bts', 'sran_id', 'sbts_id', 'ne_id', 'nokia_mrbts', 'mrbts_no', 'bts_id', 'controller_node', 'nodeb_mrbts', 'parent_bts', 'mrbts_key', 'bts_ref'],
   wbtsId: ['wbts', 'wbts_id', 'wbtsid', 'rnc_wbts', 'wcdma_bts', 'umts_bts_id', 'nodeb_id', 'nb_id', 'legacy_bts', 'wbts_no', '3g_bts_id', 'rnc_node_id', 'utran_node', 'wbts_ref', 'bts3g'],
   cellName: ['cell_name', 'cellname', 'cell', 'cell_label', 'sector_name', 'lncel_name', 'nrcel_name', 'wcel_name', 'eu_cell', 'nr_cell', 'c_name', 'cname', 'eutran_cell', 'object_name', 'ln_cell_name'],
-  localCellId: ['lcrid', 'lcr_id', 'local_cell_id', 'localcellid', 'cell_id', 'cellid', 'cid', 'ci', 'cell_no', 'lncel_id', 'nr_cell_id', 'cell_index', 'sector_cell_id', 'eutracelid', 'cell_num'],
+  localCellId: ['lcrid', 'lcr_id', 'local_cell_id', 'localcellid', 'cell_id', 'cellid', 'cid', 'ci', 'cell_no', 'lncel_id', 'nr_cell_id', 'cell_index', 'sector_cell_id', 'cell_num'],
   lat: ['latitude', 'lat', 'site_lat', 'lat_deg', 'y_coord', 'northing_deg', 'gps_lat', 'wgs84_lat', 'pos_lat', 'coord_lat', 'phi', 'lat_dec', 'lat_dd', 'site_latitude', 'geo_lat'],
   lon: ['longitude', 'lon', 'long', 'lng', 'site_lon', 'site_long', 'lon_deg', 'x_coord', 'easting_deg', 'gps_lon', 'wgs84_lon', 'pos_lon', 'coord_lon', 'lambda', 'geo_lon', 'long_dd'],
   azimuthDeg: ['azimuth', 'az', 'azi', 'azm', 'azim', 'bearing', 'dir', 'direction', 'heading', 'sector_az', 'ant_az', 'antenna_azimuth', 'az_deg', 'azm_deg', 'orientation', 'pointing'],
@@ -234,11 +235,14 @@ export const DEFAULT_SYNONYMS: Record<string, string[]> = {
   sectorId: ['sector_id', 'sectorid', 'sector', 'sec_id', 'sec', 'sec_no', 'sector_no', 'sector_num', 's_id', 'sector_code', 'ant_sector', 'sector_index', 'sec_idx', 'face', 'branch'],
   dlBwMHz: ['bw', 'bandwidth', 'dl_bw', 'ch_bw', 'channel_bw', 'dlchbw', 'bw_mhz', 'bandwidth_mhz', 'carrier_bw', 'chbw', 'dl_bandwidth', 'rf_bw', 'mhz', 'cell_bw', 'width_mhz'],
   adminState: ['admin_state', 'adminstate', 'state', 'status', 'cell_status', 'operational_status', 'locked_unlocked', 'adm_state', 'lock_state', 'enabled', 'active_flag', 'site_status', 'cell_state', 'on_air', 'service_state'],
-  tech: ['tech', 'technology', 'rat', 'system', 'network_type', 'generation', 'gen', 'air_interface', 'ran_tech', 'radio_tech', 'mode', 'nw_tech', 'cell_tech', 'tech_type', 'std'],
+  tech: ['tech', 'technology', 'rat', 'network_type', 'generation', 'gen', 'air_interface', 'ran_tech', 'radio_tech', 'mode', 'nw_tech', 'cell_tech', 'tech_type', 'std'],
   enbId: ['enb_id', 'enbid', 'enodeb_id', 'enodebid', 'lnbts_id', 'lnbts', 'macro_enb', 'lte_node_id', 'enb', 'e_nb_id', 'nb4g_id', 'bts4g_id', 'lte_enb', 'enb_no', 'enb_key'],
+  eci: ['eci', 'ecgi', 'e_utran_cell_id', 'eutracelid', 'eutra_cel_id', 'nci', 'ncgi', 'nr_cell_identity', 'cgi', 'global_cell_id', 'utran_cell_id', 'ucid'],
+  ssbArfcn: ['ssb_arfcn', 'ssb_freq', 'ssb_frequency', 'arfcn_ssb', 'arfcn_ssb_pbch', 'nrarfcn_ssb', 'gscn', 'ssb_gscn', 'ssb_position'],
+  cpichDbm: ['cpich', 'cpich_power', 'cpich_pwr', 'ptx_primary_cpich', 'pcpich', 'p_cpich_power'],
   gnbId: ['gnb_id', 'gnbid', 'gnodeb_id', 'gnodebid', 'nrbts_id', 'nrbts', 'nr_node_id', 'gnb', 'g_nb_id', 'nb5g_id', 'bts5g_id', 'nr_gnb', 'gnb_no', 'gnb_key', '5g_node_id'],
   rncId: ['rnc_id', 'rncid', 'rnc', 'controller_id', 'bsc_rnc', 'rnc_no', 'umts_rnc', '3g_rnc', 'rnc_code', 'rnc_ref', 'utran_rnc', 'rnc_key', 'parent_rnc', 'ctrl_id', 'rnc_num'],
-  pMaxDbm: ['pmax', 'p_max', 'tx_power', 'power', 'max_power', 'cell_power', 'rs_power', 'power_dbm', 'tx_pwr', 'pwr_dbm', 'dl_power', 'max_tx_pwr', 'eirp', 'cpich_pwr', 'ref_power'],
+  pMaxDbm: ['pmax', 'p_max', 'tx_power', 'power', 'max_power', 'cell_power', 'rs_power', 'power_dbm', 'tx_pwr', 'pwr_dbm', 'dl_power', 'max_tx_pwr', 'eirp', 'ref_power'],
   plannedRadiusKm: ['planned_radius', 'cell_radius', 'planned_cell_radius', 'design_radius', 'planned_radius_km', 'cell_radius_km', 'cell_range', 'planned_range'],
   taP95Km: ['ta_p95', 'ta_95', 'timing_advance_p95', 'ta_p95_km', 'p95_ta_km', 'ta_distance_p95'],
   time: ['time', 'timestamp', 'datetime', 'date_time', 'period_start', 'period_start_time', 'hour', 'date', 'ts', 'start_time', 'interval', 'begintime', 'sample_time', 'log_time', 'day'],
@@ -417,7 +421,8 @@ export const DEFAULT_CONFIG: RnisConfig = {
   checkpoints: DEFAULT_CHECKPOINTS,
   ruleParams: {
     maxNeighborDistanceKm: 5,
-    indoorNeighborDistanceKm: 0.5,
+    indoorNeighborDistanceKm: 0.1,
+    siteGroupDistanceM: 300,
     isdMultiplier: 3,
     overshootTaIsdRatio: 3.0,
     farRelationKmUrban: 4,

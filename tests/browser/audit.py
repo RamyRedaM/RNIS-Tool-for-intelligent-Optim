@@ -70,6 +70,10 @@ with sync_playwright() as p:
     # ---- Wizard variants
     pg = fresh()
     load(pg, 'CSDB', ['csdb_wide.csv'], '^Import File'); check('One row per site: 36 cells', count(pg, 'Inventory') == 36, side(pg))
+    x = fresh(); t = load(x, 'CSDB', ['csdb_no_header.csv'], None); check('File without column names: recognised as 4G by its contents', 'Recognised as a 4G database' in t and 'no header row' in t, t[:500])
+    x.get_by_role('button', name='Import File').click(); idle(x); check('File without column names: 36 cells', count(x, 'Inventory') == 36, side(x)); x.context.close()
+    x = fresh(); load(x, 'CSDB', ['csdb_other_names.csv'], '^Import File'); t = load(x, 'Nokia RAML', ['dumps_all.zip'], '^Load \\d+ Classes')
+    check('Other column names in another order: the same match with the dump', '36 cells matched, 1 with differences' in t, t[-500:]); x.context.close()
     for st, n in dict(clean=3, abbreviated=2, multirow=2, wide=3, dms=1).items():
         x = fresh(); nav(x, 'Import Wizard'); x.get_by_role('button', name=st, exact=True).click(); x.get_by_role('button', name='Import File').click(); idle(x)
         check(f'Sample layout {st}: {n} cells', count(x, 'Inventory') == n, text(x)[:400]); x.context.close()

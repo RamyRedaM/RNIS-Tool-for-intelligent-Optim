@@ -3,8 +3,8 @@ import path from 'node:path';
 import { DEFAULT_CONFIG, type RnisConfig } from '../src/config/defaults';
 import { commands } from '../src/worker/commands';
 import { detectHeaderAndLayout } from '../src/ingest/headerDetector';
-import { learnSchema } from '../src/learn/learner';
-import { suggestKpiRoles, unpivotWideRows, type CsdbStage, type KpiStage } from '../src/core/pipeline';
+import { recogniseSheet } from '../src/learn/recognise';
+import { suggestKpiRoles, type CsdbStage, type KpiStage } from '../src/core/pipeline';
 import { RNIS_APP_VERSION, RNIS_SCHEMA_VERSION } from '../src/core/project';
 import type { ProjectState } from '../src/model/types';
 
@@ -25,13 +25,10 @@ export function emptyProject(): ProjectState {
 export async function csdb(p: ProjectState, f: File, config: RnisConfig = DEFAULT_CONFIG, patch: Partial<CsdbStage> = {}) {
   const [r] = await commands.readTables({ files: [f] }, quiet);
   if (r.error) throw new Error(r.error);
-  const d = detectHeaderAndLayout(r.tables[0].rows, f.name, r.tables[0].sheetName);
-  const w = unpivotWideRows(d.headers, d.dataRows);
-  const headers = w?.headers ?? d.headers, dataRows = w?.rows ?? d.dataRows;
-  const { decisions } = learnSchema(headers, dataRows, { tech: d.suggestedTech, synonyms: config.synonyms, countryBounds: config.countryBounds });
-  const mapping = Object.fromEntries(decisions.filter(x => x.mappedField).map(x => [x.columnIndex, x.mappedField!]));
-  const res = await commands.csdbImport({ stages: [{ fileName: f.name, headers, dataRows, rowIndex: w?.rowIndex, firstDataRow: d.headerRowIndex + d.multiRowCount + 1, mapping, tech: d.suggestedTech, ...patch }], project: p, config }, quiet);
-  return { project: res.project, report: res.reports[0], mapping: Object.fromEntries(decisions.map(x => [x.header, x.mappedField])) };
+  const d = recogniseSheet(r.tables[0], f.name, config);
+  const mapping = Object.fromEntries(d.decisions.filter(x => x.mappedField).map(x => [x.columnIndex, x.mappedField!]));
+  const res = await commands.csdbImport({ stages: [{ fileName: f.name, headers: d.headers, dataRows: d.rows, rowIndex: d.rowIndex, firstDataRow: d.firstDataRow, mapping, tech: d.tech, ...patch }], project: p, config }, quiet);
+  return { project: res.project, report: res.reports[0], mapping: Object.fromEntries(d.decisions.map(x => [x.header, x.mappedField])) };
 }
 
 export async function dump(p: ProjectState, files: File[], config: RnisConfig = DEFAULT_CONFIG) {

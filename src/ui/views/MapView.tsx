@@ -137,6 +137,9 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => ro.disconnect();
   }, [baseMap]);
 
+  const siteRadii = useMemo(() => computeAdaptiveSiteRadii(project.sites, radiusMode), [project.sites, radiusMode]);
+  const allBands = useMemo(() => [...new Set(visibleCells.map(c => c.band))].sort((a, b) => bandApproxFreqMHz(a) - bandApproxFreqMHz(b)), [visibleCells]);
+
   const kpiMap = useMemo(() => {
     const m = new Map<string, string>();
     for (const s of project.kpiSummaries) {
@@ -250,15 +253,12 @@ export const MapView: React.FC<MapViewProps> = ({
     }
 
     // Ring-mode sectors (same geometry function as KML!)
-    const siteRadii = computeAdaptiveSiteRadii(project.sites, radiusMode);
-    const allBands = [...new Set(visibleCells.map(c => c.band))].sort((a, b) => bandApproxFreqMHz(a) - bandApproxFreqMHz(b));
     const hits: { cellKey: string; path: Path2D }[] = [];
     const dots = new Map<string, number>();
 
     for (const c of visibleCells) {
       const outer = siteRadii.get(c.siteKey) ?? 400;
       const { innerM, outerM } = computeCellRingRadii(c, allBands, outer);
-      const ring = buildSectorRingPolygon(c.lat!, c.lon!, c.azimuthDeg, c.beamwidthDeg, innerM, outerM, c.isOmni, 10);
       const st = kpiMap.get(c.cellKey) || 'no_data';
       const isSel = c.cellKey === selection.cellKey;
 
@@ -271,6 +271,7 @@ export const MapView: React.FC<MapViewProps> = ({
         if (bad || !dots.has(c.siteKey)) { const r = bad ? 4 : 2.5; ctx.fillStyle = colorFor(st); ctx.fillRect(centre.x - r / 2, centre.y - r / 2, r, r); if (bad) dots.set(c.siteKey, 1); else dots.set(c.siteKey, 0); }
         continue;
       }
+      const ring = buildSectorRingPolygon(c.lat!, c.lon!, c.azimuthDeg, c.beamwidthDeg, innerM, outerM, c.isOmni, 10);
       const path = new Path2D();
       ring.forEach(([lo, la], idx) => {
         const p = projectPt(la, lo, w, h);
@@ -321,7 +322,7 @@ export const MapView: React.FC<MapViewProps> = ({
       ctx.font = 'bold 11px ui-monospace, monospace';
       ctx.fillText(`${(d / 1000).toFixed(2)} km`, (p1.x + p2.x) / 2 + 6, (p1.y + p2.y) / 2 - 6);
     }
-  }, [baseMap, project, visibleCells, bounds, paletteMode, radiusMode, showAreas, showVios, view, size, kpiMap, selection, rulerPts, isDarkTheme]);
+  }, [baseMap, project, visibleCells, bounds, paletteMode, siteRadii, allBands, showAreas, showVios, view, size, kpiMap, selection, rulerPts, isDarkTheme]);
 
   const handleGeoJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];

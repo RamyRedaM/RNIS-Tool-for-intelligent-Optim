@@ -535,7 +535,7 @@ const GoogleMapInner: React.FC<GoogleSitesMapProps> = ({
     if (!q) return base;
     return base.filter(
       (s) =>
-        s.siteCode.toLowerCase().includes(q) ||
+        [s.siteCode, ...(s.aliases ?? [])].some((k) => k.toLowerCase().includes(q)) ||
         s.siteName.toLowerCase().includes(q) ||
         s.region.toLowerCase().includes(q) ||
         s.cluster.toLowerCase().includes(q)

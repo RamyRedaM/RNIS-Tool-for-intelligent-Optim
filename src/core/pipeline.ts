@@ -3,8 +3,10 @@ import { correlateCells } from '../correlate/correlator';
 import { buildParamResolver, extractDumpEntities, mergeManagedObjects } from '../dump/nokiaRaml';
 import { analyzeKpis, type KpiOptions } from '../kpi/kpiEngine';
 import { classifyProblemAreas } from '../kpi/spatialCluster';
-import { earfcnToFreqMHz, nrArfcnCandidateBands, nrArfcnToFreqMHz } from '../model/bands';
-import { checkCoordinateBounds, computeEci, computeNciString, computeUtranCellId, normalizeAzimuth, normalizeId, normalizeState, normalizeTilt, parseCoordinate } from '../model/identifiers';
+import { haversineMeters } from '../geo/geodesy';
+import { earfcnToFreqMHz, gscnToFreqMHz, nrArfcnCandidateBands, nrArfcnToFreqMHz } from '../model/bands';
+import { bandwidthReader } from '../learn/learner';
+import { bandOfText, checkCoordinateBounds, computeEci, computeNciString, computeUtranCellId, isBlankValue, normalizeAzimuth, normalizeId, normalizeNodeId, normalizeState, normalizeTilt, parseCoordinate, techOfBand, techOfText } from '../model/identifiers';
 import type { Cell, CorrelationRecord, DataQualityScore, DumpMetadata, Issue, KpiSeriesPoint, LteParams, ManagedObject, NrParams, ProjectState, Site, SiteType, Tech, UmtsParams } from '../model/types';
 import { activeExceptionFor, computeRuleKpiLinks, countFindings, evaluateRules } from '../rules/engine';
 import { evaluateExpression, exprFields } from './expr';
@@ -37,7 +39,7 @@ export interface CsdbStage {
   flipTilt?: boolean;
 }
 
-export interface ImportReport { added: number; updated: number; skipped: number; moved: number; issues: Issue[]; quality: DataQualityScore }
+export interface ImportReport { added: number; updated: number; skipped: number; moved: number; grouped: number; issues: Issue[]; quality: DataQualityScore }
 
 const SECTOR_SUFFIX = /[_\s-]?(?:s|sec|sector)?[_\s-]?([1-9])$/i;
 
@@ -70,15 +72,7 @@ export function unpivotWideRows(headers: string[], rows: string[][]): { headers:
   return { headers: outHeaders, rows: outRows, rowIndex, sectors: sectorNos.length };
 }
 
-export function parseTech(raw: string): Tech | null {
-  const s = raw.trim().toUpperCase();
-  if (!s) return null;
-  if (/5G|\bNR\b|NR[_\d]|GNB/.test(s)) return '5G';
-  if (/4G|LTE|E-?UTRA|ENB/.test(s)) return '4G';
-  if (/3G|UMTS|WCDMA|HSPA|UTRA/.test(s)) return '3G';
-  if (/2G|GSM|GERAN|EDGE/.test(s)) return '2G';
-  return null;
-}
+export const parseTech = techOfText;
 
 function parseSiteType(raw: string): { siteType: SiteType; isIndoor: boolean } {
   const s = raw.toLowerCase();
@@ -89,21 +83,27 @@ function parseSiteType(raw: string): { siteType: SiteType; isIndoor: boolean } {
   return { siteType: 'macro', isIndoor: false };
 }
 
+/** The channel number proves the band. The text of the file is used when there is none, in one spelling per band. */
 function bandLabel(raw: string, tech: Tech, carrier: number | null, config: RnisConfig): string {
-  const s = raw.trim();
-  if (s) {
-    const digits = /^[bn]?(\d{1,3})$/i.exec(s);
-    if (digits && tech === '4G' && Number(digits[1]) <= 88) return `B${digits[1]}`;
-    if (digits && tech === '5G' && Number(digits[1]) <= 300) return `n${digits[1]}`;
-    return s;
-  }
+  const text = raw.trim(), named = bandOfText(text, tech);
+  let fromCarrier: string | undefined;
   if (carrier !== null) {
-    if (tech === '4G') return earfcnToFreqMHz(carrier, config.bands.lte)?.band ?? 'Unknown';
-    if (tech === '5G') return nrArfcnCandidateBands(carrier, config.bands.nr).map(b => b.band).join('/') || 'Unknown';
-    if (tech === '2G') return carrier >= 512 && carrier <= 885 ? 'DCS1800' : carrier <= 124 || (carrier >= 975 && carrier <= 1023) ? 'GSM900' : 'Unknown';
-    if (tech === '3G') return config.bands.umts.find(b => carrier >= b.uarfcnDlMin && carrier <= b.uarfcnDlMax)?.band ?? 'Unknown';
+    if (tech === '4G') fromCarrier = earfcnToFreqMHz(carrier, config.bands.lte)?.band;
+    if (tech === '5G') fromCarrier = nrArfcnCandidateBands(carrier, config.bands.nr).map(b => b.band).join('/') || undefined;
+    if (tech === '2G') fromCarrier = carrier >= 512 && carrier <= 885 ? 'DCS1800' : carrier <= 124 || (carrier >= 975 && carrier <= 1023) ? 'GSM900' : undefined;
+    if (tech === '3G') fromCarrier = config.bands.umts.find(b => carrier >= b.uarfcnDlMin && carrier <= b.uarfcnDlMax)?.band;
   }
-  return 'Unknown';
+  // Several 5G bands overlap, so there the name is more precise
+  return (tech === '5G' ? named ?? fromCarrier : fromCarrier ?? named) ?? (text || 'Unknown');
+}
+
+/** ABC-1234 and ABCL1234 are one place: same number, same letters except the mark of the technology. */
+function sameSiteNumber(a: string, b: string): boolean {
+  const cut = (s: string) => /^([A-Z]*)[-_ ]?0*(\d{2,})([A-Z]?)$/.exec(s.toUpperCase());
+  const x = cut(a), y = cut(b);
+  if (!x || !y || x[2] !== y[2] || x[3] !== y[3]) return false;
+  const letters = (s: string) => s.replace(/(NR|LTE|[GULNX])$/, '');
+  return x[1] === y[1] || letters(x[1]) === letters(y[1]) || x[1] === letters(y[1]) || y[1] === letters(x[1]);
 }
 
 /** Problems that must be fixed on the mapping screen before a commit makes sense. */
@@ -115,7 +115,7 @@ export function checkMapping(mapping: Record<number, string>, headers: string[])
   if (!by.has('siteCode') && !by.has('cellName') && !by.has('mrbtsId')) blocking.push('Map at least a site ID, MRBTS ID or cell name.');
   if (!by.has('lat') || !by.has('lon')) warnings.push('Latitude or longitude is not mapped, so these cells will not appear on the map.');
   if (!by.has('azimuthDeg')) warnings.push('Azimuth is not mapped, so facing-cell checks cannot run.');
-  if (!by.has('mrbtsId') && !by.has('enbId') && !by.has('gnbId') && !by.has('wbtsId')) warnings.push('No node ID is mapped, so matching with the dump relies on cell names.');
+  if (!by.has('mrbtsId') && !by.has('enbId') && !by.has('gnbId') && !by.has('wbtsId') && !by.has('rncId') && !by.has('eci')) warnings.push('No node ID is mapped, so matching with the dump relies on cell names.');
   return { blocking, warnings };
 }
 
@@ -134,7 +134,28 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
   const nodes = [...project.nodes];
   const sectors = [...project.sectors];
   const cells = [...project.cells];
-  const siteByCode = new Map(sites.map(s => [s.siteCode.toUpperCase(), s]));
+  const siteByCode = new Map(sites.flatMap(s => [s.siteCode, ...(s.aliases ?? [])].map(code => [code.toUpperCase(), s] as const)));
+  // Databases often use another code per technology for the same place
+  const groupM = config.ruleParams.siteGroupDistanceM ?? 0;
+  const tile = (v: number) => Math.floor(v / 0.005);
+  const byTile = new Map<string, Site[]>();
+  const place = (s: Site) => { if (s.lat === null || s.lon === null) return; const k = `${tile(s.lat)}|${tile(s.lon)}`; const a = byTile.get(k); if (a) a.push(s); else byTile.set(k, [s]); };
+  const techsAt = new Map<string, Set<Tech>>();
+  for (const c of cells) { const t = techsAt.get(c.siteKey); if (t) t.add(c.tech); else techsAt.set(c.siteKey, new Set([c.tech])); }
+  if (groupM > 0) sites.forEach(place);
+  const findPlace = (code: string, lat: number, lon: number, tech: Tech, indoor: boolean): Site | undefined => {
+    const near: { s: Site; d: number }[] = [];
+    const reach = Math.min(4, Math.ceil(groupM / 500));
+    for (let a = -reach; a <= reach; a++) for (let b = -reach; b <= reach; b++) for (const s of byTile.get(`${tile(lat) + a}|${tile(lon) + b}`) ?? []) {
+      const d = haversineMeters(lat, lon, s.lat!, s.lon!);
+      if (d <= groupM && !techsAt.get(s.siteKey)?.has(tech)) near.push({ s, d });
+    }
+    const named = near.filter(x => [x.s.siteCode, ...(x.s.aliases ?? [])].some(k => sameSiteNumber(k, code))).sort((a, b) => a.d - b.d)[0];
+    if (named) return named.s;
+    const exact = near.filter(x => x.d <= 5 && (x.s.siteType === 'IBS') === indoor);
+    return exact.length === 1 ? exact[0].s : undefined;
+  };
+  let grouped = 0;
   const siteByMrbts = new Map(sites.flatMap(s => s.nodes.filter(n => n.mrbtsId).map(n => [n.mrbtsId!, s] as const)));
   const nodeKeys = new Set(nodes.map(n => n.nodeKey));
   const sectorIdx = new Map(sectors.map((s, i) => [s.sectorKey, i]));
@@ -143,28 +164,42 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
   let added = 0, updated = 0, skipped = 0, moved = 0;
   const importVersion = project.sources.filter(s => s.type === 'csdb').length + 1;
 
+  const text = (row: string[], f: string): string => { const i = col.get(f); const v = i === undefined ? '' : String(row[i] ?? '').trim(); return isBlankValue(v) ? '' : v; };
+  const rowTech = (row: string[]): Tech => {
+    const said = techOfText(text(row, 'tech'));
+    if (said || stage.tech !== 'Mixed') return said ?? (stage.tech as Tech);
+    const ch = Number(text(row, 'earfcnDl') || NaN);
+    return techOfBand(text(row, 'band')) ?? techOfText(text(row, 'band')) ?? (ch > 100000 || text(row, 'ssbArfcn') ? '5G' : null) ?? techOfText(text(row, 'cellName')) ?? '4G';
+  };
+  const bwValues = new Map<Tech, string[]>();
+  if (col.has('dlBwMHz')) for (const row of stage.dataRows) { const v = text(row, 'dlBwMHz'); if (v) { const t = rowTech(row), a = bwValues.get(t); if (a) a.push(v); else bwValues.set(t, [v]); } }
+  const bwRead = new Map([...bwValues].map(([t, v]) => [t, bandwidthReader(v, t).read]));
+
   stage.dataRows.forEach((row, r) => {
     if (r % 2000 === 0) progress(r, stage.dataRows.length, `Reading ${stage.fileName}`);
     const rowNo = stage.firstDataRow + (stage.rowIndex?.[r] ?? r);
-    const val = (f: string): string => { const i = col.get(f); return i === undefined ? '' : String(row[i] ?? '').trim(); };
+    const val = (f: string): string => text(row, f);
     const numOf = (f: string, integer = false): number | null => {
       const v = val(f);
       if (v === '') return null;
-      const n = Number(v.replace(/^(-?\d+),(\d+)$/, '$1.$2'));
+      const n = Number(v.replace(/\s*(?:m|mtr|meters?|metres?|km|deg|degrees?|°|dbm?)$/i, '').replace(/^(-?\d+),(\d+)$/, '$1.$2'));
       if (!Number.isFinite(n) || (integer && !Number.isInteger(n))) { bad.value++; note(rowNo, 'BAD_NUMBER', `${f}: "${v}" is not a valid ${integer ? 'whole ' : ''}number.`, v); return null; }
       return n;
     };
 
-    const mrbtsId = normalizeId(val('mrbtsId'));
-    const wbtsId = normalizeId(val('wbtsId'));
-    const enbId = normalizeId(val('enbId'));
-    const gnbId = normalizeId(val('gnbId'));
+    const tech = rowTech(row);
+    const mrbtsId = normalizeNodeId(val('mrbtsId'));
+    const wbtsId = normalizeNodeId(val('wbtsId'));
+    // A global cell ID holds the node and the cell: eNB x 256 + cell, or RNC x 65536 + cell
+    const global = val('eci').split(/[^\d]+/).filter(Boolean), gid = global.length === 1 ? Number(global[0]) : NaN;
+    const enbId = normalizeNodeId(val('enbId')) || (tech === '4G' && gid > 255 && gid < 2 ** 28 ? String(Math.floor(gid / 256)) : tech === '4G' && global.length >= 4 ? global[global.length - 2] : '');
+    const gnbId = normalizeNodeId(val('gnbId'));
+    const ownRnc = normalizeNodeId(val('rncId')) || (tech === '3G' && gid > 65535 ? String(Math.floor(gid / 65536)) : '');
     const nameRaw = val('cellName');
     const known = mrbtsId ? siteByMrbts.get(mrbtsId) : undefined;
     const siteCode = normalizeId(val('siteCode')) || known?.siteCode || mrbtsId || wbtsId || enbId || gnbId || nameRaw;
     if (!siteCode) { skipped++; note(rowNo, 'NO_IDENTITY', 'Row has no site, node or cell identity and was skipped.'); return; }
 
-    const tech = parseTech(val('tech')) ?? (stage.tech === 'Mixed' ? parseTech(val('band')) ?? parseTech(nameRaw) ?? '4G' : stage.tech);
     const nodeId = mrbtsId || (tech === '3G' ? wbtsId : '') || (tech === '5G' ? gnbId : enbId) || wbtsId;
     const lat = parseCoordinate(val('lat')), lon = parseCoordinate(val('lon'));
     const hasCoord = lat !== null && lon !== null;
@@ -174,6 +209,11 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
     const type = parseSiteType(val('siteType'));
 
     let site = siteByCode.get(siteCode.toUpperCase());
+    if (!site && groupM > 0 && legal) {
+      site = findPlace(siteCode, lat, lon, tech, type.isIndoor);
+      if (site) { site.aliases = [...(site.aliases ?? []), siteCode]; siteByCode.set(siteCode.toUpperCase(), site); grouped++; }
+    }
+    const isAlias = Boolean(site) && site!.siteCode.toUpperCase() !== siteCode.toUpperCase();
     if (!site) {
       site = {
         siteKey: `SITE:${siteCode}`, siteCode, siteName: val('siteName') || siteCode, lat: legal ? lat : null, lon: legal ? lon : null,
@@ -182,6 +222,10 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
       };
       sites.push(site);
       siteByCode.set(siteCode.toUpperCase(), site);
+      if (groupM > 0) place(site);
+    } else if (isAlias) {
+      // Another code of a known place. It adds information, but does not move or rename the place
+      for (const f of ['region', 'cluster', 'city'] as const) if (!site[f] && val(f)) site[f] = val(f);
     } else {
       // A newer file updates the site. Blank values never erase existing data.
       if (legal) {
@@ -192,6 +236,8 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
       if (val('siteType')) site.siteType = type.siteType;
     }
     seenThisFile.add(`S|${site.siteKey}`);
+    const techs = techsAt.get(site.siteKey);
+    if (techs) techs.add(tech); else techsAt.set(site.siteKey, new Set([tech]));
 
     const nodeKey = `NODE:${tech === '3G' && wbtsId && !mrbtsId ? `WBTS_${wbtsId}` : nodeId || siteCode}`;
     if (nodeId) {
@@ -202,21 +248,34 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
       if (!nodeKeys.has(nodeKey)) { nodeKeys.add(nodeKey); nodes.push({ nodeKey, siteKey: site.siteKey, vendor: 'nokia', mrbtsId: mrbtsId || undefined, wbtsId: wbtsId || undefined, enbId: enbId || undefined, gnbId: gnbId || undefined, techs: [tech], source: 'csdb' }); }
     }
 
-    const az = normalizeAzimuth(val('azimuthDeg'), config.azimuthDeclinationDeg);
+    const az = normalizeAzimuth(val('azimuthDeg').replace(/\s*(?:°|deg|degrees?)$/i, ''), config.azimuthDeclinationDeg);
     if (az.missing && col.has('azimuthDeg') && !type.isIndoor) { bad.azimuth++; note(rowNo, 'AZIMUTH', `${nameRaw || siteCode}: ${az.issue}.`, val('azimuthDeg')); }
 
-    const sectorId = val('sectorId') || /(?:^|[_-])(?:s|sec)?([1-9])$/i.exec(nameRaw)?.[1] || (az.azimuthDeg !== null ? `A${Math.round(az.azimuthDeg / 15) * 15 % 360}` : '1');
+    const sectorId = val('sectorId').replace(/^(?:sector|sec|s)[-_ ]?(?=\w)/i, '') || /(?:^|[_-])(?:s|sec)?([1-9])$/i.exec(nameRaw)?.[1] || (az.azimuthDeg !== null ? `A${Math.round(az.azimuthDeg / 15) * 15 % 360}` : '1');
     const cellName = nameRaw || `${siteCode}_${tech}_${val('band') || val('carrierLabel') || 'C'}_${sectorId}`;
     const carrier = numOf('earfcnDl', true);
-    const lcr = normalizeId(val('localCellId')) || (nameRaw ? `N:${nameRaw}` : `${val('band') || carrier || 'C'}-${sectorId}`);
+    const ssbRaw = tech === '5G' ? numOf('ssbArfcn', true) : null;
+    const ssbGscn = ssbRaw !== null && ssbRaw >= 2 && ssbRaw <= 26639 ? ssbRaw : null;
+    const ssbArfcn = ssbGscn !== null ? gscnToFreqMHz(ssbGscn)?.ssbArfcn ?? null : ssbRaw;
+    const ownCell = normalizeNodeId(val('localCellId')) || (tech === '4G' && gid > 255 && gid < 2 ** 28 ? String(gid % 256) : tech === '4G' && global.length >= 4 ? global[global.length - 1] : tech === '3G' && gid > 65535 ? String(gid % 65536) : '');
+    const lcr = ownCell || (nameRaw ? `N:${nameRaw}` : `${val('band') || carrier || 'C'}-${sectorId}`);
     const pci = numOf('pci', true);
-    const rsi = numOf('rsi', true), zczc = numOf('zczc', true), bw = numOf('dlBwMHz'), pMax = numOf('pMaxDbm');
+    const rsi = numOf('rsi', true), zczc = numOf('zczc', true);
+    const bwText = val('dlBwMHz'), bw = bwText ? bwRead.get(tech)!(bwText) : null;
+    if (bwText && bw === null) { bad.value++; note(rowNo, 'BAD_NUMBER', `dlBwMHz: "${bwText}" is not a bandwidth.`, bwText); }
+    // Above 60 the value can only be in tenths of a dBm
+    const dbm = (f: string) => { const v = numOf(f); return v !== null && v > 60 ? v / 10 : v; };
+    const pMax = dbm('pMaxDbm'), cpich = dbm('cpichDbm');
     const tac = normalizeId(val('tac')) || null;
     // Kilometres. Values above 120 can only be metres.
     const km = (f: string) => { const v = numOf(f); return v === null ? null : v > 120 ? v / 1000 : v; };
     const plannedRadiusKm = km('plannedRadiusKm'), taP95Km = km('taP95Km');
-    const band = bandLabel(val('band'), tech, carrier, config);
-    const cellKey = `${tech}:${nodeId || siteCode}:${lcr}`;
+    const band = bandLabel(val('band'), tech, carrier ?? ssbArfcn, config);
+    let cellKey = `${tech}:${nodeId || siteCode}:${lcr}`;
+    // The same cell number under two RNCs is two cells, for example while a site is being moved
+    const first = tech === '3G' && ownRnc ? cells[cellIdx.get(cellKey) ?? -1] : undefined;
+    let duplicateOf: string | undefined;
+    if (first?.umts?.rncId && first.umts.rncId !== ownRnc && (cellIdx.has(`${cellKey}@RNC-${ownRnc}`) || seenThisFile.has(`C|${cellKey}`))) { duplicateOf = cellKey; cellKey = `${cellKey}@RNC-${ownRnc}`; }
 
     const sectorKey = `${site.siteKey}:S${sectorId}`;
     const beam = numOf('beamwidthDeg') || 65;
@@ -226,10 +285,10 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
 
     const eci = enbId || mrbtsId ? computeEci(enbId || mrbtsId, lcr) : NaN;
     const lte: LteParams | undefined = tech === '4G' ? { pci, earfcnDl: carrier, dlFreqMHz: carrier !== null ? earfcnToFreqMHz(carrier, config.bands.lte)?.freqMHz ?? null : null, tac, rsi, zczc, dlBwMHz: bw, pMaxDbm: pMax, plannedRadiusKm, enbId: enbId || mrbtsId || undefined, eci: Number.isFinite(eci) ? String(eci) : undefined } : undefined;
-    const nr: NrParams | undefined = tech === '5G' ? { pci, arfcnDl: carrier, dlFreqMHz: carrier !== null ? nrArfcnToFreqMHz(carrier) : null, tac, rsi, zczc, bwMHz: bw, pMaxDbm: pMax, plannedRadiusKm, gnbId: gnbId || mrbtsId || undefined } : undefined;
-    const rncId = normalizeId(val('rncId'));
+    const nr: NrParams | undefined = tech === '5G' ? { pci, arfcnDl: carrier, dlFreqMHz: carrier !== null ? nrArfcnToFreqMHz(carrier) : null, tac, rsi, zczc, bwMHz: bw, pMaxDbm: pMax, plannedRadiusKm, gnbId: gnbId || mrbtsId || undefined, ssbArfcn, gscn: ssbGscn ?? undefined, nci: Number.isFinite(gid) ? String(gid) : undefined } : undefined;
+    const rncId = ownRnc;
     const ucid = rncId ? computeUtranCellId(rncId, lcr) : NaN;
-    const umts: UmtsParams | undefined = tech === '3G' ? { psc: pci, uarfcnDl: carrier, lac: tac, cid: /^\d+$/.test(lcr) ? lcr : undefined, rncId: rncId || undefined, utranCellId: Number.isFinite(ucid) ? String(ucid) : undefined } : undefined;
+    const umts: UmtsParams | undefined = tech === '3G' ? { psc: pci, uarfcnDl: carrier, lac: tac, cid: /^\d+$/.test(lcr) ? lcr : undefined, rncId: rncId || undefined, utranCellId: Number.isFinite(ucid) ? String(ucid) : undefined, cpichDbm: cpich } : undefined;
 
     // BSIC is written as NCC and BCC, for example 25 or 2-5
     const bsic = /^([0-7])\D?([0-7])$/.exec(val('bsic').padStart(val('bsic') ? 2 : 0, '0'));
@@ -237,10 +296,10 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
     const gsm: Cell['gsm'] = tech === '2G' ? { bcch: carrier, bsicNcc: bsic ? +bsic[1] : null, bsicBcc: bsic ? +bsic[2] : null, lac: tac, ci: /^\d+$/.test(lcr) ? lcr : null, bscId: rncId || undefined, band } : undefined;
 
     const next: Cell = {
-      cellKey, nodeKey, siteKey: site.siteKey, sectorKey, tech, cellName, localCellId: /^(N:|.*-)/.test(lcr) && !val('localCellId') ? '' : lcr, band, carrierLabel: val('carrierLabel') || band,
+      cellKey, duplicateOf, nodeKey, siteKey: site.siteKey, sectorKey, tech, cellName, localCellId: ownCell, band, carrierLabel: val('carrierLabel') || band,
       adminState: normalizeState(val('adminState')), operState: 'Unknown', plmnList: [], azimuthDeg: az.azimuthDeg, isOmni: az.isOmni, isIndoor: type.isIndoor, beamwidthDeg: beam,
       mechTiltDeg: normalizeTilt(val('mechTiltDeg'), stage.flipTilt), elecTiltDeg: normalizeTilt(val('elecTiltDeg'), stage.flipTilt), totalTiltDeg: normalizeTilt(val('totalTiltDeg'), stage.flipTilt),
-      heightAglM: numOf('heightAglM'), antennaModel: val('antennaModel'), mrbtsId: mrbtsId || undefined, wbtsId: wbtsId || undefined, siteCode: site.siteCode, lat: site.lat, lon: site.lon,
+      heightAglM: numOf('heightAglM'), antennaModel: val('antennaModel'), mrbtsId: mrbtsId || undefined, wbtsId: wbtsId || undefined, siteCode, lat: site.lat, lon: site.lon,
       cluster: site.cluster, region: site.region, city: site.city, siteType: site.siteType, source: 'csdb', taP95Km, lte, nr, umts, gsm,
       provenance: { csdb: { file: stage.fileName, sheet: stage.sheetName, row: rowNo, importVersion } },
     };
@@ -269,8 +328,9 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
   });
 
   const n = Math.max(1, stage.dataRows.length);
-  const wanted = ['siteCode', 'cellName', 'mrbtsId', 'localCellId', 'lat', 'lon', 'azimuthDeg', 'pci', 'earfcnDl'];
-  const filled = wanted.map(f => { const i = col.get(f); return i === undefined ? 0 : stage.dataRows.filter(r => String(r[i] ?? '').trim() !== '').length / n; });
+  const node = (['mrbtsId', 'enbId', 'gnbId', 'wbtsId', 'rncId', 'eci'] as const).find(f => col.has(f)) ?? 'mrbtsId';
+  const wanted = ['siteCode', 'cellName', node, 'localCellId', 'lat', 'lon', 'azimuthDeg', 'pci', !col.has('earfcnDl') && col.has('ssbArfcn') ? 'ssbArfcn' : 'earfcnDl'];
+  const filled = wanted.map(f => stage.dataRows.filter(r => text(r, f) !== '').length / n);
   const pct = (x: number) => Math.round(100 * Math.max(0, Math.min(1, x)));
   const completeness = pct(filled.reduce((a, b) => a + b, 0) / wanted.length);
   const validity = pct(1 - (bad.coord + bad.azimuth + bad.value) / (n * 3));
@@ -282,7 +342,7 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
   const missing = wanted.filter((_, i) => filled[i] < 0.5);
   const reasons = [
     missing.length ? `Mostly empty or not mapped: ${missing.join(', ')}.` : '', bad.coord ? `${bad.coord} row(s) with coordinate problems.` : '', bad.azimuth ? `${bad.azimuth} row(s) without a valid azimuth.` : '',
-    bad.value ? `${bad.value} invalid number(s).` : '', bad.dup ? `${bad.dup} duplicate cell row(s).` : '', mixed ? `${mixed} sector(s) with different azimuths.` : '', skipped ? `${skipped} row(s) skipped.` : '', moved ? `${moved} site(s) moved.` : '',
+    bad.value ? `${bad.value} invalid number(s).` : '', bad.dup ? `${bad.dup} duplicate cell row(s).` : '', mixed ? `${mixed} sector(s) with different azimuths.` : '', skipped ? `${skipped} row(s) skipped.` : '', moved ? `${moved} site(s) moved.` : '', grouped ? `${grouped} site code(s) were joined with another code of the same place.` : '',
   ].filter(Boolean);
   const quality: DataQualityScore = { source: 'CSDB', completeness, validity, uniqueness, consistency, overall: Math.round((completeness + validity + uniqueness + consistency) / 4), reasons: reasons.length ? reasons : ['No problems found.'] };
 
@@ -291,7 +351,7 @@ export function importCsdb(project: ProjectState, stage: CsdbStage, config: Rnis
     ...project, sites, nodes, sectors, cells: finalCells, isDirty: true, resultsStale: true, modified: now,
     sources: [...project.sources, { id: uid('src'), type: 'csdb', fileName: stage.fileName, tech: stage.tech, rowsOrObjects: added + updated, importedAt: now, version: importVersion, warnings: issues, quality }],
   };
-  return { project: recorrelate(next, config), report: { added, updated, skipped, moved, issues, quality } };
+  return { project: recorrelate(next, config), report: { added, updated, skipped, moved, grouped, issues, quality } };
 }
 
 /** Swap latitude and longitude of a site after the user confirms the suggestion. */
@@ -334,7 +394,7 @@ export function recorrelate(project: ProjectState, config: RnisConfig): ProjectS
   if (!project.mos.length) return project;
   const { dumpCells, dumpRelations, notes } = extractDumpEntities(project.mos, config.paramDictionaryNokia, config);
   const dumpByKey = new Map(dumpCells.map(d => [d.cellKey, d]));
-  const csdb = project.cells.filter(c => c.source !== 'dump').map(c => ({ ...c, dumpLogical: undefined, source: 'csdb' as const }));
+  const csdb = project.cells.filter(c => c.source !== 'dump').map(c => ({ ...c, dumpLogical: undefined, source: 'csdb' as const } as Cell));
 
   const records = correlateCells(csdb, dumpCells, { tiltToleranceDeg: config.ruleParams.tiltToleranceDeg });
   // Keep earlier decisions as long as the same difference still exists
@@ -357,10 +417,16 @@ export function recorrelate(project: ProjectState, config: RnisConfig): ProjectS
     const d = dumpOf.get(c.cellKey);
     if (!d) return c;
     return {
-      ...c, source: 'both' as const, band: c.band === 'Unknown' ? d.band : c.band, localCellId: c.localCellId || d.localCellId, operState: d.operState,
+      ...c, source: 'both' as const, band: c.band === 'Unknown' ? d.band : c.band, localCellId: d.localCellId || c.localCellId, operState: d.operState,
       adminState: c.adminState === 'Unknown' ? d.adminState : c.adminState, dumpLogical: { lte: d.lte, nr: d.nr, umts: d.umts, adminState: d.adminState }, provenance: { ...c.provenance, ...d.provenance },
     };
   });
+  // Of a cell listed under two controllers, the one that the dump confirms is the one in service
+  const byKey = new Map(cells.map(c => [c.cellKey, c]));
+  for (const c of cells) {
+    const main = c.duplicateOf ? byKey.get(c.duplicateOf) : undefined;
+    if (main && c.source === 'both' && main.source !== 'both') { c.duplicateOf = undefined; main.duplicateOf = c.cellKey; }
+  }
   const have = new Set(cells.map(c => c.cellKey));
   const sectorSeen = new Map(project.sectors.map(s => [s.sectorKey, s]));
   for (const r of records) {
@@ -389,7 +455,7 @@ export function recorrelate(project: ProjectState, config: RnisConfig): ProjectS
 
 /** Correlation field name -> parameter key inside lte, nr or umts. */
 const FIELD_KEYS: Record<string, { lte?: keyof LteParams; nr?: keyof NrParams; umts?: keyof UmtsParams }> = {
-  PCI: { lte: 'pci', nr: 'pci' }, TAC: { lte: 'tac', nr: 'tac' }, RSI: { lte: 'rsi', nr: 'rsi' }, 'EARFCN DL': { lte: 'earfcnDl' }, 'NR-ARFCN': { nr: 'arfcnDl' },
+  PCI: { lte: 'pci', nr: 'pci' }, TAC: { lte: 'tac', nr: 'tac' }, RSI: { lte: 'rsi', nr: 'rsi' }, 'EARFCN DL': { lte: 'earfcnDl' }, 'NR-ARFCN': { nr: 'arfcnDl' }, 'SSB ARFCN': { nr: 'ssbArfcn' },
   'BW (MHz)': { lte: 'dlBwMHz', nr: 'bwMHz' }, PSC: { umts: 'psc' }, LAC: { umts: 'lac' }, UARFCN: { umts: 'uarfcnDl' },
 };
 
