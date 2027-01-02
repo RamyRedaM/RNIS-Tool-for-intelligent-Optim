@@ -9,6 +9,28 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.6.0] - 2027-01-02
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.6.0.html` · **Online Map Edition:** `releases/RNIS-v2.6.0-online-map.html`
+
+### Added
+- Compact storage for dump objects. Each distinct text is kept once, so large dumps of several technologies load together.
+- Notes after the import and in Correlation: cells that exist twice, and cells without a carrier object.
+- Browser test with a large synthetic dump (`tests/browser/large_dump.py`).
+
+### Fixed
+- Large dumps could use all the memory of the browser tab and close it. Saving such a project failed too.
+- 5G cell states were read with the 4G order. For `NRCELL`, 0 is locked, 1 is shutting down and 2 is unlocked.
+- A cell listed under two controllers or nodes was shown once, without a warning. Both copies are now listed, and the one in service is used for matching, rules and SON.
+- The 5G band, SSB channel, TDD frame and tracking area reference are read from `freqBandIndicatorNR`, `gscnOrSsPbchArfcn`, `arfcnSsbPbch`, `tddFrameStructure` and `trackingAreaDN`.
+- A 4G cell without `LNCEL_FDD` or `LNCEL_TDD` was called FDD. Its duplex mode is now unknown.
+- `a3TimeToTrigger` is a code, so 8 means 320 ms. It is written back as a code in plan files.
+
+### Changed
+- Full project files store dump objects in a compact part. Older versions of the tool open such a file without the dump objects. Files from older versions open as before.
+
+---
+
 ## [v2.5.1] - 2027-01-01
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.5.1.html` · **Online Map Edition:** `releases/RNIS-v2.5.1-online-map.html`

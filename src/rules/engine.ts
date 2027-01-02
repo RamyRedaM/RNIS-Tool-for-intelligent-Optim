@@ -6,6 +6,7 @@ import type {
   RuleException, RuleKpiLink, RuleViolation, Site,
 } from '../model/types';
 import { uid } from '../core/security';
+import { secondCopies } from '../model/identifiers';
 
 /**
  * 3GPP planning rule engine (Section 15): LTE, NR, EN-DC and UMTS packs, plus lift, Fisher exact test and BH correction.
@@ -216,13 +217,16 @@ export function evaluateRules(
     const a = relBySrc.get(r.srcCellKey);
     if (a) a.push(r); else relBySrc.set(r.srcCellKey, [r]);
   }
+  /** The same radio cell listed under a second controller is not its own neighbour. */
+  const copies = secondCopies(cells);
+  const secondCopy = (c: Cell) => copies.has(c.cellKey);
   const related = (a: Cell, b: Cell) => relKeys.has(`${a.cellKey}|${b.cellKey}`) || relKeys.has(`${b.cellKey}|${a.cellKey}`);
 
   interface Pair { a: Cell; b: Cell; distM: number; rel: boolean; face: boolean; sameSite: boolean }
   /** Visit each co-channel pair once: configured neighbours at any distance, plus geometric neighbours within reach. */
   const forPairs = (list: Cell[], carrier: (c: Cell) => number | string | null | undefined, visit: (p: Pair) => void) => {
     const byCarrier = new Map<string, Cell[]>();
-    for (const c of list) { const k = carrier(c); if (has(k)) { const s = String(k); const arr = byCarrier.get(s); if (arr) arr.push(c); else byCarrier.set(s, [c]); } }
+    for (const c of list) { const k = carrier(c); if (has(k) && !secondCopy(c)) { const s = String(k); const arr = byCarrier.get(s); if (arr) arr.push(c); else byCarrier.set(s, [c]); } }
     for (const group of byCarrier.values()) {
       const grid = new SpatialGridIndex<Cell>(0.03);
       const order = new Map(group.map((c, i) => [c.cellKey, i]));

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pager, usePages } from '../components/Pager';
+import { PackedObject } from '../../dump/moStore';
 import type { ProjectState } from '../../model/types';
 
 interface DumpExplorerViewProps {
@@ -18,7 +19,8 @@ export const DumpExplorerView: React.FC<DumpExplorerViewProps> = ({ project, onV
   const classMos = useMemo(
     () => {
       const q = query.trim().toLowerCase();
-      return project.mos.filter(m => m.class === activeClass && (!q || m.dn.toLowerCase().includes(q) || Object.entries(m.params).some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q))));
+      const memo = new Map();
+      return project.mos.filter(m => m.class === activeClass && (!q || m.dn.toLowerCase().includes(q) || (m instanceof PackedObject ? m.matches(q, memo) : Object.entries(m.params).some(([k, v]) => `${k}=${v}`.toLowerCase().includes(q)))));
     },
     [project.mos, activeClass, query]
   );

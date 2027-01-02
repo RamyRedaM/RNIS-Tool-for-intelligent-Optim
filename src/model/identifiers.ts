@@ -191,6 +191,14 @@ export function normalizeState(raw: unknown): 'Unlocked' | 'Locked' | 'ShuttingD
   return 'Unknown';
 }
 
+/** A cell that the dump lists a second time under another controller, as opposed to another cell with the same local number. */
+export function secondCopies(cells: { cellKey: string; cellName: string; duplicateOf?: string }[]): Set<string> {
+  const dup = cells.filter(c => c.duplicateOf);
+  if (!dup.length) return new Set();
+  const name = new Map(cells.map(c => [c.cellKey, c.cellName]));
+  return new Set(dup.filter(c => name.get(c.duplicateOf!) === c.cellName).map(c => c.cellKey));
+}
+
 export function normalizeCellName(name: string): string {
   return String(name ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }

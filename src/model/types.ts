@@ -244,6 +244,8 @@ export interface Cell {
   dumpLogical?: { lte?: LteParams; nr?: NrParams; umts?: UmtsParams; gsm?: GsmParams; adminState?: Cell['adminState'] };
   /** Parameter keys where the user chose "Keep CSDB", so the audit uses the CSDB value. */
   keptCsdbKeys?: string[];
+  /** Key of the copy in service, when the dump holds this cell twice. */
+  duplicateOf?: string;
   taP95Km?: number | null;
   reselectionPriority?: number | null;
   /** Original CSDB vs Dump snapshot if correlated */
@@ -778,6 +780,8 @@ export interface ProjectState {
   cells: Cell[];
   relations: Relation[];
   mos: ManagedObject[];
+  /** What the user should know about the loaded dumps, such as cells that exist twice. */
+  dumpNotes?: string[];
   dumps: DumpMetadata[];
   correlations: CorrelationRecord[];
   kpiSummaries: KpiCellSummary[];

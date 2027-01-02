@@ -5,6 +5,7 @@ import { applyCoordinateSwap, applyExceptions, resolveDiff } from './core/pipeli
 import { mergeConfig } from './config/defaults';
 import type { Commands } from './worker/commands';
 import { isEncryptedProjectBytes, RNIS_APP_VERSION, RNIS_SCHEMA_VERSION, unpackProject } from './core/project';
+import { reviveObjects } from './dump/moStore';
 import { clearAutosave, loadAutosave, saveAutosave } from './core/storage';
 import { JobCancelled, runCommand } from './core/workerClient';
 import { saveBytesFile, uid } from './core/security';
@@ -162,7 +163,7 @@ export default function App() {
     loadAutosave<{ project: ProjectState; config: RnisConfig }>(AUTOSAVE_KEY).then((rec) => {
       if (!alive || !rec?.payload?.project) return;
       if ((rec.payload.project.cells?.length ?? 0) > 0 && rec.payload.project.isDirty) {
-        setRecoveryOffer({ savedAt: rec.savedAt, state: rec.payload.project, config: rec.payload.config || DEFAULT_CONFIG });
+        setRecoveryOffer({ savedAt: rec.savedAt, state: { ...rec.payload.project, mos: reviveObjects(rec.payload.project.mos) }, config: rec.payload.config || DEFAULT_CONFIG });
       }
     });
     return () => { alive = false; };

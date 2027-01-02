@@ -102,7 +102,9 @@ export class DumpIndex {
       if (live !== prev) return { ...found, planBlock: `The dump holds ${live}, but the plan was calculated from ${prev}. Resolve the difference first.` };
       const inverse = Number(((next - cand.offset) / cand.scale).toFixed(3));
       // Keep the notation of the dump, and accept a raw value only if it converts back to the proposed value
-      const raw = [Number(rawPrev) === prev ? next : inverse, inverse, next].map(String).find((r) => convertRaw(r, cand) === next);
+      // A coded value is written back as a code, never as milliseconds
+      const code = cand.enumMap && rawPrev in cand.enumMap ? Object.keys(cand.enumMap).find((k) => Number(cand.enumMap![k]) === next) : undefined;
+      const raw = cand.enumMap && rawPrev in cand.enumMap ? code : [Number(rawPrev) === prev ? next : inverse, inverse, next].map(String).find((r) => convertRaw(r, cand) === next);
       if (raw === undefined) return { ...found, planBlock: 'The new value has no safe raw value for this parameter.' };
       return { ...found, plan: { dn: mo.dn, moClass: mo.fullClass || mo.class, version: mo.version, operation: 'update', param: { name: cand.param, raw, rollbackRaw: rawPrev } } };
     }
