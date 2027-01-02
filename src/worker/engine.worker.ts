@@ -1,4 +1,5 @@
 import { commands, type Commands } from './commands';
+import { reviveObjects } from '../dump/moStore';
 
 const post = (m: unknown) => (self as unknown as { postMessage(m: unknown): void }).postMessage(m);
 
@@ -18,7 +19,7 @@ self.onmessage = async (ev: MessageEvent<{ cmd: keyof Commands; payload: unknown
   let last = 0;
   try {
     const p = holder(ev.data.payload);
-    if (p) for (const k of BIG) { if (ev.data.cached.includes(k)) p[k] = cache[k]; else cache[k] = p[k]; }
+    if (p) for (const k of BIG) { if (ev.data.cached.includes(k)) p[k] = cache[k]; else { if (k === 'mos') p[k] = reviveObjects(p[k]); cache[k] = p[k]; } }
     const run = commands[ev.data.cmd] as (p: unknown, progress: (d: number, t: number, n: string) => void) => Promise<unknown>;
     let data = await run(ev.data.payload, (done, total, note) => {
       const now = Date.now();

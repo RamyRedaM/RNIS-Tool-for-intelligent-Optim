@@ -224,6 +224,9 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
           <button className="underline whitespace-nowrap" onClick={() => onNavigate(mode === 'csdb' ? 'inventory' : mode === 'dump' ? 'correlation' : 'kpi')}>View result</button>
         </div>
       )}
+      {mode === 'dump' && status && project.dumpNotes?.map(n => (
+        <div key={n} data-testid="dump-note" className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">{n}</div>
+      ))}
       {issues.length > 0 && (
         <details className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
           <summary className="cursor-pointer font-medium">{issues.length}{issues.length >= 500 ? '+' : ''} row warning(s)</summary>

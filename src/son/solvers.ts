@@ -1,6 +1,7 @@
 import { DEFAULT_CONFIG, type RnisConfig } from '../config/defaults';
 import { uid } from '../core/security';
 import { extractTransportLinks } from '../dump/nokiaRaml';
+import { secondCopies } from '../model/identifiers';
 import { angleDiffDeg, bearingDegrees } from '../geo/geodesy';
 import { bandApproxFreqMHz, prachMaxRadiusKm, prachRootsNeeded, zczcToNcs } from '../model/bands';
 import type { BaselineSnapshot, Cell, HourlyCellProfile, NeighborHoStat, ProjectState, Relation, SonChangeItem, SonFunctionId, SonRunResult, SonRunSummaryMetric } from '../model/types';
@@ -830,7 +831,10 @@ export function resolvePolicy(fnId: SonFunctionId, raw: Policy): { policy: Polic
 }
 
 export function runSonFunction(input: ProjectState, fnId: SonFunctionId, raw: Policy = {}, config: RnisConfig = DEFAULT_CONFIG): SonRunResult {
-  const p = effectiveProject(input, config);
+  const live = effectiveProject(input, config);
+  // A cell listed twice in the dump is planned once, on the copy in service
+  const copies = secondCopies(live.cells);
+  const p = copies.size ? { ...live, cells: live.cells.filter((c) => !copies.has(c.cellKey)) } : live;
   const id = uid('sonr');
   const { policy, notes } = resolvePolicy(fnId, raw);
   const base = { id, functionId: fnId, runAt: new Date().toISOString(), paramsUsed: policy, dataKey: sonRunKey(input, config) };

@@ -1,5 +1,6 @@
 import EngineWorker from '../worker/engine.worker?worker&inline';
 import { commands, type Commands } from '../worker/commands';
+import { reviveObjects } from '../dump/moStore';
 import type { ProjectState } from '../model/types';
 
 /**
@@ -57,6 +58,7 @@ export function runCommand<K extends keyof Commands>(cmd: K, payload: Args<K>, o
       if (d.type !== 'result') { reject(new Error(d.message)); return; }
       const out = projectOf(d.data);
       if (out) {
+        if (!d.same.includes('mos')) out.mos = reviveObjects(out.mos);
         for (const k of d.same as (typeof BIG)[number][]) (out as unknown as Record<string, unknown>)[k] = sent[k];
         shared = { mos: out.mos, kpiRawPoints: out.kpiRawPoints };
       }

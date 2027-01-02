@@ -332,7 +332,7 @@ export function importDump(project: ProjectState, mos: ManagedObject[], metas: D
  */
 export function recorrelate(project: ProjectState, config: RnisConfig): ProjectState {
   if (!project.mos.length) return project;
-  const { dumpCells, dumpRelations } = extractDumpEntities(project.mos, config.paramDictionaryNokia, config);
+  const { dumpCells, dumpRelations, notes } = extractDumpEntities(project.mos, config.paramDictionaryNokia, config);
   const dumpByKey = new Map(dumpCells.map(d => [d.cellKey, d]));
   const csdb = project.cells.filter(c => c.source !== 'dump').map(c => ({ ...c, dumpLogical: undefined, source: 'csdb' as const }));
 
@@ -384,7 +384,7 @@ export function recorrelate(project: ProjectState, config: RnisConfig): ProjectS
     ...dumpRelations.map(r => ({ ...r, srcCellKey: resolve(r.srcCellKey)!, tgtCellKey: resolve(r.tgtCellKey) })),
   ];
   const liveSites = new Set(cells.map(c => c.siteKey));
-  return { ...project, cells, sites: sites.filter(s => !s.coordIssue?.startsWith('Not in the CSDB') || liveSites.has(s.siteKey)), sectors: [...sectorSeen.values()], relations, correlations: records };
+  return { ...project, cells, sites: sites.filter(s => !s.coordIssue?.startsWith('Not in the CSDB') || liveSites.has(s.siteKey)), sectors: [...sectorSeen.values()], relations, correlations: records, dumpNotes: notes };
 }
 
 /** Correlation field name -> parameter key inside lte, nr or umts. */

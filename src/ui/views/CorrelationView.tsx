@@ -35,6 +35,10 @@ export const CorrelationView: React.FC<CorrelationViewProps> = ({ project, onRes
         <p className="text-xs text-slate-500">One-to-one matching using MRBTS ID + Local Cell ID, CGI, eNB/gNB ID, and cell name.</p>
       </div>
 
+      {project.dumpNotes?.map(n => (
+        <div key={n} data-testid="dump-note" className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">{n}</div>
+      ))}
+
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <button
           onClick={() => setBucketFilter('ALL')}

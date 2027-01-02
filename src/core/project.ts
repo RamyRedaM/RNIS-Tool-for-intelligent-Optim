@@ -2,6 +2,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import type { ProjectState, Issue } from '../model/types';
 import { mergeConfig, type RnisConfig } from '../config/defaults';
 import { sha256Hex } from './security';
+import { loadObjects, saveObjects } from '../dump/moStore';
 
 /**
  * .rnisproj ZIP project packer/unpacker (Section 12).
@@ -11,7 +12,7 @@ import { sha256Hex } from './security';
  */
 
 export const RNIS_SCHEMA_VERSION = 2;
-export const RNIS_APP_VERSION = '2.5.1';
+export const RNIS_APP_VERSION = '2.6.0';
 
 interface ProjectManifest {
   schemaVersion: number;
@@ -77,6 +78,7 @@ export async function packProject(
       demoMeta: state.demoMeta,
       geojsonOverlay: state.geojsonOverlay,
       resultsStale: state.resultsStale,
+      dumpNotes: state.dumpNotes,
     })),
     'audit/log.ndjson': strToU8(state.auditLog.map(a => JSON.stringify(a)).join('\n')),
   };
@@ -86,7 +88,9 @@ export async function packProject(
   }
 
   if (options.mode === 'full') {
-    parts['dump/objects.json'] = strToU8(JSON.stringify({ dumps: state.dumps, mos: state.mos }));
+    const packed = saveObjects(state.mos);
+    parts['dump/objects.json'] = strToU8(JSON.stringify({ dumps: state.dumps, mos: packed ? packed.plain : state.mos }));
+    if (packed) { parts['dump/packed.json'] = strToU8(packed.json); parts['dump/packed.bin'] = packed.bin; }
     parts['kpi/raw.json'] = strToU8(JSON.stringify({ points: state.kpiRawPoints }));
   } else {
     parts['dump/objects.json'] = strToU8(JSON.stringify({ dumps: state.dumps, mos: [] }));
@@ -205,6 +209,11 @@ export async function unpackProject(
   const tmplData = safeParse<{ templates: ProjectState['templates']; userSynonyms: ProjectState['userSynonyms'] }>('config/templates.json', { templates: [], userSynonyms: {} });
   const csdb = safeParse<Partial<ProjectState>>('csdb/canonical.json', {});
   const dump = safeParse<{ dumps: ProjectState['dumps']; mos: ProjectState['mos'] }>('dump/objects.json', { dumps: [], mos: [] });
+  if (archive['dump/packed.json'] && archive['dump/packed.bin']) {
+    const packed = safeParse<Parameters<typeof loadObjects>[0] | null>('dump/packed.json', null);
+    try { if (packed) dump.mos = [...(dump.mos || []), ...loadObjects(packed, archive['dump/packed.bin'])]; }
+    catch (e) { integrityOk = false; warnings.push({ severity: 'error', code: 'PROJ_PARSE_ERROR', message: `Failed to read the dump objects: ${(e as Error).message}` }); }
+  }
   const kpiRaw = safeParse<{ points: ProjectState['kpiRawPoints'] }>('kpi/raw.json', { points: [] });
   const results = safeParse<Partial<ProjectState>>('results/analysis.json', {});
 
@@ -235,6 +244,7 @@ export async function unpackProject(
     paramResolver: csdb.paramResolver || [],
     dumps: dump.dumps || [],
     mos: dump.mos || [],
+    dumpNotes: results.dumpNotes,
     kpiRawPoints: kpiRaw.points || [],
     correlations: results.correlations || [],
     kpiSummaries: results.kpiSummaries || [],

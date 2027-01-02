@@ -124,11 +124,13 @@ export function correlateCells(
   };
 
   for (const dc of dumpCells) {
-    if (dc.mrbtsId && dc.localCellId) pushMap(byMrbtsTechLcr, `${normalizeId(dc.mrbtsId)}|${dc.tech}|${normalizeId(dc.localCellId)}`, dc);
+    // A second copy matches only by its full global identity, never by name or local number
+    if (!dc.duplicateOf && dc.mrbtsId && dc.localCellId) pushMap(byMrbtsTechLcr, `${normalizeId(dc.mrbtsId)}|${dc.tech}|${normalizeId(dc.localCellId)}`, dc);
     const cgi = dc.lte?.eci || dc.nr?.nci || dc.umts?.utranCellId || '';
     if (cgi) pushMap(byCgi, `${dc.tech}|${cgi}`, dc);
     const nId = dc.lte?.enbId || dc.nr?.gnbId || dc.umts?.rncId || '';
     if (nId && dc.localCellId) pushMap(byNodeIdCell, `${dc.tech}|${nId}|${normalizeId(dc.localCellId)}`, dc);
+    if (dc.duplicateOf) continue;
     if (dc.cellName) pushMap(byNormName, `${dc.tech}|${normalizeCellName(dc.cellName)}`, dc);
     const pci = dc.lte?.pci ?? dc.nr?.pci ?? dc.umts?.psc;
     const carr = dc.lte?.earfcnDl ?? dc.nr?.arfcnDl ?? dc.umts?.uarfcnDl;
@@ -211,7 +213,7 @@ export function correlateCells(
       tech: dc.tech,
       bucket: 'dump_only',
       diffs: [],
-      note: 'Live cell present in dump but missing from CSDB.',
+      note: dc.duplicateOf ? `Second copy of this cell in the dump, under ${dc.cellKey.split('@')[1]}.` : 'Live cell present in dump but missing from CSDB.',
     });
   }
 

@@ -8,16 +8,16 @@
 
 **Local-First, Zero-Install RF & RAN Optimization Workbench for 2G · 3G · 4G LTE · 5G NR**
 
-**Current Reference Version:** `v2.5.1` · **Project Schema:** `v2` · **Release Date:** January 1, 2027 · **License:** [Apache 2.0](./LICENSE)
+**Current Reference Version:** `v2.6.0` · **Project Schema:** `v2` · **Release Date:** January 2, 2027 · **License:** [Apache 2.0](./LICENSE)
 
 <br />
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.5.1)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.6.0)](./releases/RNIS-offline.html)
 
 *Single-file desktop browser application · Zero installation · 100% offline · Double-click to launch*
 
 <sub>
-  <a href="./releases/RNIS-v2.5.1.html">Archived Snapshot (<code>v2.5.1</code>)</a> ·
+  <a href="./releases/RNIS-v2.6.0.html">Archived Snapshot (<code>v2.6.0</code>)</a> ·
   <a href="./releases/RNIS-online-map.html">Online Map Edition (Google Satellite)</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
   <a href="./LICENSE">Apache 2.0 License</a>
@@ -26,13 +26,13 @@
 <br />
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.5.1-C8102E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.6.0-C8102E?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-640716?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-990F24?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
 ![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-1D1D1F?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-199%20%2B%20148%20browser-248A3D?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-208%20%2B%20148%20browser-248A3D?style=flat-square)
 
 </div>
 
@@ -91,6 +91,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 | Version | New features |
 | :--- | :--- |
+| **v2.6.0** | **Large dumps:** 3G, 4G and 5G dumps load together without closing the browser tab. Better reading of 5G cells, cells listed under two controllers stay visible, and notes explain what a dump does not contain. |
 | **v2.5.1** | **New crimson design** with the RNIS logo in both editions, new screenshots, and the Apache 2.0 license. No change to the calculations. |
 | **v2.5.0** | **Google satellite background** in Sites Map and Site 360, in a separate online map edition with your own API key. The offline file is unchanged and still contacts nobody. |
 | **v2.4.0** | **Optimization Framework:** 64 checkpoints for 2G, 3G, 4G and 5G with editable thresholds, own checkpoints and manual reviews. 36 new KPIs, including the first 2G set. 4 GSM rules. Checkpoints in Excel and CSV. |
@@ -355,7 +356,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.5.1`** *(current)* | `v2` | 2027-01-01 | Crimson design and logo in both editions, Apache 2.0 license | [`releases/RNIS-v2.5.1.html`](./releases/RNIS-v2.5.1.html), [online map](./releases/RNIS-v2.5.1-online-map.html) |
+| **`v2.6.0`** *(current)* | `v2` | 2027-01-02 | Compact storage for large dumps, corrected reading of 5G and duplicate cells, dump notes | [`releases/RNIS-v2.6.0.html`](./releases/RNIS-v2.6.0.html), [online map](./releases/RNIS-v2.6.0-online-map.html) |
+| `v2.5.1` | `v2` | 2027-01-01 | Crimson design and logo in both editions, Apache 2.0 license | [`releases/RNIS-v2.5.1.html`](./releases/RNIS-v2.5.1.html), [online map](./releases/RNIS-v2.5.1-online-map.html) |
 | `v2.5.0` | `v2` | 2026-12-31 | Online map edition with Google satellite background | [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html), [online map](./releases/RNIS-v2.5.0-online-map.html) |
 | `v2.4.0` | `v2` | 2026-12-31 | Optimization Framework: 64 editable checkpoints for 2G to 5G, 36 new KPIs, 4 GSM rules | [`releases/RNIS-v2.4.0.html`](./releases/RNIS-v2.4.0.html) |
 | `v2.3.0` | `v2` | 2026-12-31 | SON planning (20 functions) audited and corrected, plan and rollback XML with real addresses, 2G import | [`releases/RNIS-v2.3.0.html`](./releases/RNIS-v2.3.0.html) |
@@ -414,13 +416,14 @@ The two files in `releases/` never contain a key, and the build stops if one is 
 
 ## Simulations & Test Results
 
-Results for `v2.5.1` on 2027-01-01. All data is synthetic. No real operator file has been used yet.
+Results for `v2.6.0` on 2027-01-02. All data in this repository is synthetic.
 
 | Suite | Result |
 | :--- | :--- |
-| Automated tests (`npm test`) | 199 of 199 passed |
+| Automated tests (`npm test`) | 208 of 208 passed |
 | Browser audit, opened from `file://` in Chromium | 148 of 148 passed |
 | Online map edition, with a stand-in for Google | 22 of 22 passed |
+| Large synthetic dump: 50,000 cells, 700 parameters each, 1.4 GB (`tests/browser/large_dump.py`) | 4 of 4 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
 
 ### Simulation 1: demo networks
@@ -507,18 +510,18 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ### Known limits
 
-- Nokia parameter and counter names still need a check against a real dump and KPI export. Start with those marked `C (VERIFY)`.
+- Nokia parameter and counter names differ between releases. Check them against your own files, and start with those marked `C (VERIFY)`.
 - Firefox and Safari have not been tested. The online map edition was tested with a stand-in for Google, not with live imagery.
 - Rules `LTE-IDL-002` and `NR-TDD-002` are not built. Only Nokia RAML dumps are supported.
 - The plan XML has been tested only with the tool's own importer and synthetic dumps, not with NetAct. Validate it there before you activate anything.
 - 2G cells come from the site database only. 2G dump objects are not read.
-- Dumps far above 300 MB may exceed browser memory, so load only the classes you need.
+- Dump objects are kept in compact storage. If a very large dump still exceeds the browser memory, load only the classes you need.
 
 ---
 
 ## Roadmap & Progress
 
-Status on 2027-01-01, version `v2.5.1`.
+Status on 2027-01-02, version `v2.6.0`.
 
 | | Done | Started | Needs real files | Not started | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -538,18 +541,20 @@ Status on 2027-01-01, version `v2.5.1`.
 | **2.4** | | Optimization Framework with editable checkpoints for 2G to 5G | ✅ Done | 64 checkpoints, 36 KPIs, see [Optimization Framework](#optimization-framework) |
 | | | Step-by-step guide with pictures | ✅ Done | Pictures are taken by a script |
 | **2.5** | | Google satellite background in a separate online map edition | ✅ Done | Live imagery still to be confirmed with a real key |
-| **2.6** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| **2.6** | | Large dumps in compact storage | ✅ Done | Tested with a synthetic dump of 1.4 GB |
+| | | 5G states, band, SSB channel and TDD frame, duplicate cells, dump notes | ✅ Done | Shown after the import and in Correlation |
+| **2.7** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | SON can already compare PCI, root sequence and area code with a saved baseline |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | Checkpoints cover KPIs and rules, not parameter targets |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
-| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 199 unit and 148 browser checks are written, the GitHub workflow is missing |
-| **2.7** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 208 unit and 148 browser checks are written, the GitHub workflow is missing |
+| **2.8** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | SON reads handover statistics per relation, but KPI Analytics does not show them yet |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
 | | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | Checkpoints give a next step per topic, not per cell |
 | | 10 | PCI and root sequence proposals | ✅ Done | In SON, with plan and rollback XML |
 | **3.0** | 11 | Huawei, Ericsson and ZTE dumps | ⬜ Not started | |
-| | 12 | On-disk storage for dumps above 300 MB | ⬜ Not started | |
+| | 12 | On-disk storage for very large dumps | ⬜ Not started | Less urgent since the compact storage in 2.6 |
 | | 13 | Drive test and MDT overlay from CSV | ⬜ Not started | |
 | | 14 | Congestion forecast from PRB load | ⬜ Not started | |
 
@@ -601,6 +606,6 @@ limitations under the License.
 
 <br />
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.5.1`** · Licensed under **Apache 2.0**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.6.0`** · Licensed under **Apache 2.0**
 
 </div>

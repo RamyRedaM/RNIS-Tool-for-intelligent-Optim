@@ -244,6 +244,9 @@ export const DEFAULT_SYNONYMS: Record<string, string[]> = {
   time: ['time', 'timestamp', 'datetime', 'date_time', 'period_start', 'period_start_time', 'hour', 'date', 'ts', 'start_time', 'interval', 'begintime', 'sample_time', 'log_time', 'day'],
 };
 
+/** TS 36.331 TimeToTrigger, in the order of the enumeration. */
+const TTT_MS: Record<string, string> = Object.fromEntries([0, 40, 64, 80, 100, 128, 160, 256, 320, 480, 512, 640, 1024, 1280, 2560, 5120].map((ms, i) => [String(i), String(ms)]));
+
 export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
   {
     field: 'lte.pci', label: 'LTE PCI', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 503,
@@ -327,7 +330,7 @@ export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
   },
   {
     field: 'nr.gscn', label: 'NR SSB GSCN', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 2, plausibleMax: 26639,
-    candidates: [{ class: 'NRCELL', param: 'gscn', scale: 1, offset: 0, confidence: 'C', note: 'Special value may indicate auto-selection; rules skip if auto.' }],
+    candidates: [{ class: 'NRCELL', param: 'gscnOrSsPbchArfcn', scale: 1, offset: 0, confidence: 'B', note: 'GSCN up to 26639, above that the SSB channel number. 0 or 1 means automatic.' }, { class: 'NRCELL', param: 'gscn', scale: 1, offset: 0, confidence: 'C', note: 'Special value may indicate auto-selection; rules skip if auto.' }],
   },
   {
     field: 'nr.rsi', label: 'NR PRACH RSI', tech: '5G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 837,
@@ -358,7 +361,7 @@ export const DEFAULT_PARAM_DICTIONARY_NOKIA: ParamDictEntry[] = [
   },
   { field: 'lte.a3OffsetDb', label: 'LTE A3 Offset (dB)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -15, plausibleMax: 15, candidates: [{ class: 'LNCEL', param: 'a3Offset', scale: 0.5, offset: 0, confidence: 'C', note: 'Stored in 0.5 dB steps. VERIFY.' }] },
   { field: 'lte.hysA3Db', label: 'LTE A3 Hysteresis (dB)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 15, candidates: [{ class: 'LNCEL', param: 'hysA3Offset', scale: 0.5, offset: 0, confidence: 'C', note: 'Stored in 0.5 dB steps. VERIFY.' }] },
-  { field: 'lte.a3TttMs', label: 'LTE A3 Time to Trigger (ms)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 5120, candidates: [{ class: 'LNCEL', param: 'a3TimeToTrigger', scale: 1, offset: 0, confidence: 'C', note: 'May be an enumeration. VERIFY.' }] },
+  { field: 'lte.a3TttMs', label: 'LTE A3 Time to Trigger (ms)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: 0, plausibleMax: 5120, candidates: [{ class: 'LNCEL', param: 'a3TimeToTrigger', scale: 1, offset: 0, enumMap: TTT_MS, confidence: 'B', note: 'Stored as a code from 0 to 15 (TS 36.331 TimeToTrigger), for example 8 = 320 ms.' }] },
   { field: 'lte.a5Threshold1Dbm', label: 'LTE A5 Serving Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold3', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
   { field: 'lte.a5Threshold2Dbm', label: 'LTE A5 Target Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold3a', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
   { field: 'lte.blindRedirThresholdDbm', label: 'LTE Blind Redirect Threshold (dBm)', tech: '4G', releaseFrom: null, releaseTo: null, userVerified: false, plausibleMin: -140, plausibleMax: -44, candidates: [{ class: 'LNCEL', param: 'threshold4', scale: 1, offset: -140, confidence: 'B', note: 'Stored relative to -140 dBm.' }] },
@@ -489,6 +492,13 @@ export function mergeConfig(saved: unknown, base: RnisConfig = DEFAULT_CONFIG): 
   const m = merge(base, saved) as RnisConfig;
   // Dictionary fields added in later versions must be available to older projects.
   const have = new Set(m.paramDictionaryNokia.map(e => e.field));
+  // Two entries were wrong before 2.6. Projects that still hold the old default get the correction; edited entries stay.
+  const fix: Record<string, string> = { 'nr.gscn': 'gscn', 'lte.a3TttMs': 'a3TimeToTrigger' };
+  m.paramDictionaryNokia = m.paramDictionaryNokia.map(e => {
+    const c = e.candidates;
+    const old = !e.userVerified && c.length === 1 && c[0].param === fix[e.field] && c[0].scale === 1 && c[0].offset === 0 && !c[0].enumMap;
+    return (old && base.paramDictionaryNokia.find(b => b.field === e.field)) || e;
+  });
   // A file from before the checkpoints also lacks the KPIs they use. Later files keep exactly what the user left in the catalog.
   const older = isPlain(saved) && saved.checkpoints === undefined;
   const kpis = new Set(m.kpiCatalog.map(k => k.id));
