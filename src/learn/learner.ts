@@ -443,6 +443,11 @@ const NAME_TECH: [Tech, RegExp][] = [
   ['3G', /\b(3 ?g|umts|wcdma|rnc|wbts|w ?cell?|psc|cpich|rac|ura)\b/], ['2G', /\b(2 ?g|gsm|bsc|bsic|trx|tch|maio)\b/],
 ];
 
+const isNodeNumber = (name: string, nums: number[]): boolean => {
+  if (/\b(mrbts|enb|gnb|wbts|bts|site|node|id|eci|nci|cid)\b|enodeb|gnodeb/.test(name)) return true;
+  const u = [...new Set(nums)].sort((a, b) => a - b);
+  return u.length > 4 && u.slice(1).filter((n, i) => n - u[i] <= 2).length > u.length / 2;
+};
 export function detectTech(headers: string[], profiles: ColumnProfile[], context = ''): Tech | 'Mixed' {
   const s: Record<Tech, number> = { '2G': 0, '3G': 0, '4G': 0, '5G': 0 };
   const add = (t: Tech | null, n: number) => { if (t) s[t] += n; };
@@ -452,7 +457,7 @@ export function detectTech(headers: string[], profiles: ColumnProfile[], context
     if (!p.values.length) continue;
     const name = words(p.header).join(' ');
     if (p.integerShare >= 0.9 && p.distinct <= 120) {
-      if (share(p.nums, n => n > 100000 && n <= 3279165) >= 0.95 && p.distinct <= 40 && p.values.length > p.distinct * 3) add('5G', 10);
+      if (share(p.nums, n => n > 100000 && n <= 3279165) >= 0.95 && p.distinct <= 40 && p.values.length > p.distinct * 3) { if (!isNodeNumber(name, p.nums)) add('5G', 10); }
       else if (share(p.nums, isUarfcn) >= 0.95 && !(share(p.nums, n => n >= 2937 && n <= 3088) === 1 && !/arfcn/.test(name))) add('3G', /arfcn|freq|channel/.test(name) ? 8 : 4);
       else if (/arfcn/.test(name) && share(p.nums, isEarfcn) >= 0.95) add('4G', 6);
     }

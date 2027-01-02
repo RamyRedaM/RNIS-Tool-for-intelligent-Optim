@@ -8,16 +8,16 @@
 
 **Local-First, Zero-Install RF & RAN Optimization Workbench for 2G · 3G · 4G LTE · 5G NR**
 
-**Current Reference Version:** `v2.7.0` · **Project Schema:** `v2` · **Release Date:** January 2, 2027 · **License:** [Apache 2.0](./LICENSE)
+**Current Reference Version:** `v2.8.0` · **Project Schema:** `v2` · **Release Date:** January 2, 2027 · **License:** [Apache 2.0](./LICENSE)
 
 <br />
 
-### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.7.0)](./releases/RNIS-offline.html)
+### [⬇ Download Offline HTML Tool — `RNIS-offline.html` (v2.8.0)](./releases/RNIS-offline.html)
 
 *Single-file desktop browser application · Zero installation · 100% offline · Double-click to launch*
 
 <sub>
-  <a href="./releases/RNIS-v2.7.0.html">Archived Snapshot (<code>v2.7.0</code>)</a> ·
+  <a href="./releases/RNIS-v2.8.0.html">Archived Snapshot (<code>v2.8.0</code>)</a> ·
   <a href="./releases/RNIS-online-map.html">Online Map Edition (Google Satellite)</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
   <a href="./LICENSE">Apache 2.0 License</a>
@@ -26,13 +26,13 @@
 <br />
 <br />
 
-![Version](https://img.shields.io/badge/Version-v2.7.0-C8102E?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v2.8.0-C8102E?style=flat-square)
 ![Schema](https://img.shields.io/badge/Project%20Schema-v2-640716?style=flat-square)
 ![License](https://img.shields.io/badge/License-Apache%202.0-990F24?style=flat-square)
 ![Offline Ready](https://img.shields.io/badge/Offline%20HTML-Ready-248A3D?style=flat-square)
 ![Tech](https://img.shields.io/badge/2G%20%7C%203G%20%7C%204G%20LTE%20%7C%205G%20NR-0071E3?style=flat-square)
 ![Privacy](https://img.shields.io/badge/Data%20Privacy-100%25%20Local-1D1D1F?style=flat-square)
-![Tests](https://img.shields.io/badge/Tests-230%20%2B%20151%20browser-248A3D?style=flat-square)
+![Tests](https://img.shields.io/badge/Tests-262%20%2B%20160%20browser-248A3D?style=flat-square)
 
 </div>
 
@@ -91,6 +91,7 @@ All customer network data stays **strictly on your machine** — no backend uplo
 
 | Version | New features |
 | :--- | :--- |
+| **v2.8.0** | **Data check after the smart import:** 28 checkpoints look for spaces, misspelt values, text in number columns, impossible values, wrong coordinates and repeated rows. Clear errors are corrected, doubtful ones are suggested, and every change is listed. |
 | **v2.7.0** | **Smart import of site databases:** columns are recognised by their contents and their name, in any order, with other or misspelt names, and even without a header row. Site codes of 3G, 4G and 5G databases are joined into one place. Faster map. |
 | **v2.6.0** | **Large dumps:** 3G, 4G and 5G dumps load together without closing the browser tab. Better reading of 5G cells, cells listed under two controllers stay visible, and notes explain what a dump does not contain. |
 | **v2.5.1** | **New crimson design** with the RNIS logo in both editions, new screenshots, and the Apache 2.0 license. No change to the calculations. |
@@ -154,7 +155,8 @@ The pictures show the built-in demo network and the synthetic sample files in [`
 1. Open **Import Wizard**, tab **CSDB (Excel/CSV)**, and choose one or more files.
 2. Read the line **Recognised as**. It shows the technology, the number of columns used, and the columns you should check.
 3. Correct a field in the list if needed. The tool remembers your choice for the next file.
-4. Press **Import**. Save a template if you receive the same layout again.
+4. Look at the **Data check**. Clear errors are already corrected. Tick the suggestions you agree with, and untick a correction you do not want.
+5. Press **Import**. Save a template if you receive the same layout again.
 
 **What the importer accepts**
 
@@ -173,6 +175,25 @@ The pictures show the built-in demo network and the synthetic sample files in [`
 | Several sheets in one workbook | Each sheet with cells is offered for import, lists are left out |
 
 ![Site database import with the suggested field for each column](./docs/screenshots/02-import-site-database.png)
+
+**What the data check does**
+
+Every value is compared with the rest of its column, with the other cells of its site, and with physical limits. Your file is never changed, and **Correction list (CSV)** shows each row with the value before and after.
+
+| Checkpoint | Example | Result |
+| :--- | :--- | :--- |
+| Spaces and invisible characters, also inside codes | `" ABC123 "`, `ABC 123` | Corrected |
+| One value written in several ways, or misspelt | `OUTDOOR`, `Outdor` | Set to the usual spelling of the column |
+| Placeholders, text in a number column | `#N/A`, `see note` | Blank |
+| Numbers with units, decimal commas or letters | `35 m`, `3,5`, `12O` | `35`, `3.5`, `120` |
+| Impossible values | PCI 777 in 4G, bandwidth 170 MHz | Blank |
+| Coordinates: exchanged, without decimal point, blank, or more than 2 km from the site | | Corrected from the same row or the same site |
+| Band name that does not exist | | Set from the channel number |
+| Totals, empty rows, repeated headers and repeated rows | | Left out |
+| Azimuth with an extra zero, area code with an extra digit, description behind a site code, cell 100 m to 2 km from its site | `1200`, `10001` | **Suggestion**, applied only when you tick it |
+| Band against channel, unknown channel or state, one cell with different values, one name for two cells, sites without a clear position | | **To review**, never changed |
+
+![Data check with corrections, suggestions and findings to review](./docs/screenshots/20-data-check.png)
 
 ### Step 3: Load the Nokia dump
 1. Change to the tab **Nokia RAML Dump** and choose `.xml`, `.gz` or `.zip` files.
@@ -374,7 +395,8 @@ RNIS uses **Semantic Versioning** (`MAJOR.MINOR.PATCH`) so every future change i
 
 | Version | Schema | Date | Summary | Offline File |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v2.7.0`** *(current)* | `v2` | 2027-01-02 | Smart import of any site database layout, one place per site, faster map | [`releases/RNIS-v2.7.0.html`](./releases/RNIS-v2.7.0.html), [online map](./releases/RNIS-v2.7.0-online-map.html) |
+| **`v2.8.0`** *(current)* | `v2` | 2027-01-02 | Data check of imported site databases | [`releases/RNIS-v2.8.0.html`](./releases/RNIS-v2.8.0.html), [online map](./releases/RNIS-v2.8.0-online-map.html) |
+| `v2.7.0` | `v2` | 2027-01-02 | Smart import of any site database layout, one place per site, faster map | [`releases/RNIS-v2.7.0.html`](./releases/RNIS-v2.7.0.html), [online map](./releases/RNIS-v2.7.0-online-map.html) |
 | `v2.6.0` | `v2` | 2027-01-02 | Compact storage for large dumps, corrected reading of 5G and duplicate cells, dump notes | [`releases/RNIS-v2.6.0.html`](./releases/RNIS-v2.6.0.html), [online map](./releases/RNIS-v2.6.0-online-map.html) |
 | `v2.5.1` | `v2` | 2027-01-01 | Crimson design and logo in both editions, Apache 2.0 license | [`releases/RNIS-v2.5.1.html`](./releases/RNIS-v2.5.1.html), [online map](./releases/RNIS-v2.5.1-online-map.html) |
 | `v2.5.0` | `v2` | 2026-12-31 | Online map edition with Google satellite background | [`releases/RNIS-v2.5.0.html`](./releases/RNIS-v2.5.0.html), [online map](./releases/RNIS-v2.5.0-online-map.html) |
@@ -435,12 +457,12 @@ The two files in `releases/` never contain a key, and the build stops if one is 
 
 ## Simulations & Test Results
 
-Results for `v2.7.0` on 2027-01-02. All data in this repository is synthetic.
+Results for `v2.8.0` on 2027-01-02. All data in this repository is synthetic.
 
 | Suite | Result |
 | :--- | :--- |
-| Automated tests (`npm test`) | 230 of 230 passed |
-| Browser audit, opened from `file://` in Chromium | 151 of 151 passed |
+| Automated tests (`npm test`) | 262 of 262 passed |
+| Browser audit, opened from `file://` in Chromium | 160 of 160 passed |
 | Online map edition, with a stand-in for Google | 22 of 22 passed |
 | Large synthetic dump: 50,000 cells, 700 parameters each, 1.4 GB (`tests/browser/large_dump.py`) | 4 of 4 passed |
 | Built-in self-test (**Help & Self-Test**) | 26 of 26 passed |
@@ -540,7 +562,7 @@ python3 tests/browser/audit.py    # needs Playwright and openpyxl
 
 ## Roadmap & Progress
 
-Status on 2027-01-02, version `v2.7.0`.
+Status on 2027-01-02, version `v2.8.0`.
 
 | | Done | Started | Needs real files | Not started | Total |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -565,12 +587,13 @@ Status on 2027-01-02, version `v2.7.0`.
 | **2.7** | | Smart import of any site database layout | ✅ Done | Tested with shuffled, renamed, misspelt and missing column names |
 | | | One place for the site codes of all technologies | ✅ Done | Shown in Site 360 |
 | | | Faster map for dense networks | ✅ Done | |
-| **2.8** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
+| **2.8** | | Data check of imported site databases | ✅ Done | Tested with one invented error per checkpoint |
+| **2.9** | 1 | Check the Nokia dictionary and KPI counters with real files | 📂 Needs real files | Verify function is ready in Dump Explorer |
 | | 2 | Compare two dumps and link changes to KPI drops | ⬜ Not started | SON can already compare PCI, root sequence and area code with a saved baseline |
 | | 3 | Golden parameter audit from an Excel template | ⬜ Not started | Checkpoints cover KPIs and rules, not parameter targets |
 | | 4 | Accept or keep many correlation differences at once | ⬜ Not started | |
-| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 230 unit and 151 browser checks are written, the GitHub workflow is missing |
-| **2.9** | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
+| | 5 | Automatic tests on GitHub for each change | 🟡 Started | 262 unit and 160 browser checks are written, the GitHub workflow is missing |
+| | 6 | KPI baseline by hour and weekday | ⬜ Not started | |
 | | 7 | Handover KPIs per neighbour relation | ⬜ Not started | SON reads handover statistics per relation, but KPI Analytics does not show them yet |
 | | 8 | Overshooting, crossed feeder and sleeping cell detection | 🟡 Started | Crossed feeder and 5G sleeping cell work in SON with imported feeds. Overshooting rule `LTE-PHY-001` works if a timing advance column is imported |
 | | 9 | Troubleshooting tree with evidence for each worst cell | ⬜ Not started | Checkpoints give a next step per topic, not per cell |
@@ -628,6 +651,6 @@ limitations under the License.
 
 <br />
 
-Maintained for RF & RAN Optimization Teams · **RNIS `v2.7.0`** · Licensed under **Apache 2.0**
+Maintained for RF & RAN Optimization Teams · **RNIS `v2.8.0`** · Licensed under **Apache 2.0**
 
 </div>

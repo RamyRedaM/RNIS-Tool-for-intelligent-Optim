@@ -9,6 +9,24 @@ The format follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html):
 
 ---
 
+## [v2.8.0] - 2027-01-02
+
+**Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.8.0.html` · **Online Map Edition:** `releases/RNIS-v2.8.0-online-map.html`
+
+### Added
+- Data check in the site database import, with 28 checkpoints for rows, text, numbers, coordinates, bands and repetitions.
+- Clear errors are corrected, doubtful ones are suggested, and findings without a safe correction are listed for review. Each correction can be switched off.
+- **Correction list (CSV)** with the row, the column, and the value before and after.
+- The corrections are written to the import notes and the import result. Row numbers still refer to the original file.
+
+### Changed
+- Coordinates without a decimal point are read when only one position fits the country limits.
+
+### Fixed
+- Node numbers in the range of 5G channels could turn a small 4G file into a file with several technologies.
+
+---
+
 ## [v2.7.0] - 2027-01-02
 
 **Project Schema Version:** `v2` · **Offline Bundle:** `releases/RNIS-v2.7.0.html` · **Online Map Edition:** `releases/RNIS-v2.7.0-online-map.html`

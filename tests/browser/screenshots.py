@@ -29,6 +29,9 @@ with sync_playwright() as p:
     pick(pg, 'OSS KPIs', ['kpi_counters.csv']); shot(pg, '04-import-kpis'); go(pg, '^Import KPIs')
     nav(pg, 'Correlation'); pg.get_by_role('button', name=re.compile('Matched with discrepancies')).click(); shot(pg, '06-correlation'); pg.close()
 
+    # Data check of an untidy file (invented data)
+    pg = fresh(); pick(pg, 'CSDB (Excel/CSV)', ['csdb_untidy.csv']); pg.locator('[data-testid=data-check]').scroll_into_view_if_needed(); shot(pg, '20-data-check'); pg.close()
+
     # Demo network
     pg = fresh(); pg.get_by_role('button', name='Load Faulty Demo').click(); idle(pg); pg.wait_for_timeout(1500)
     nav(pg, 'Inventory'); shot(pg, '05-inventory')

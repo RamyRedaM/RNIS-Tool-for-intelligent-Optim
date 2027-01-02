@@ -37,6 +37,8 @@ export interface CsdbStage {
   mapping: Record<number, string>;
   tech: Tech | 'Mixed';
   flipTilt?: boolean;
+  /** What the data check corrected before the import, one sentence per checkpoint. */
+  cleaned?: string[];
 }
 
 export interface ImportReport { added: number; updated: number; skipped: number; moved: number; grouped: number; issues: Issue[]; quality: DataQualityScore }
@@ -124,7 +126,7 @@ const defined = <T extends object>(o: T): Partial<T> => Object.fromEntries(Objec
 export function importCsdb(project: ProjectState, stage: CsdbStage, config: RnisConfig, progress: Progress = quiet): { project: ProjectState; report: ImportReport } {
   const col = new Map<string, number>();
   for (const [i, f] of Object.entries(stage.mapping)) if (f) col.set(f, Number(i));
-  const issues: Issue[] = [];
+  const issues: Issue[] = (stage.cleaned ?? []).map(message => ({ severity: 'info', code: 'DATA_CHECK', message: `${stage.fileName}: ${message}`, source: { file: stage.fileName, sheet: stage.sheetName } }));
   const bad = { coord: 0, azimuth: 0, value: 0, dup: 0 };
   const note = (row: number, code: string, message: string, value?: string) => {
     if (issues.length < 500) issues.push({ severity: 'warn', code, message, source: { file: stage.fileName, sheet: stage.sheetName, row }, value });

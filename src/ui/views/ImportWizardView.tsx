@@ -1,9 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { AlertCircle, CheckCircle2, Save, Upload, X } from 'lucide-react';
 import { parseCsvBytes, type ParsedTable } from '../../ingest/csv';
 import { detectHeaderAndLayout } from '../../ingest/headerDetector';
 import { headerFingerprint, normalizeHeader, type ColumnMappingDecision } from '../../learn/learner';
 import { recogniseSheet, usefulSheets } from '../../learn/recognise';
+import { checkData, describeChecks, type CheckedSheet } from '../../learn/dataCheck';
+import { DataCheckPanel } from '../components/DataCheckPanel';
 import { checkMapping, isValidTimeZone, suggestKpiRoles, unpivotWideRows, type CsdbStage, type KpiReport, type KpiRole, type KpiStage } from '../../core/pipeline';
 import { generateSampleCsdbCsv } from '../../demo/generator';
 import { uid } from '../../core/security';
@@ -31,7 +33,7 @@ const CANONICAL_FIELDS = [
 
 interface CsdbFile {
   id: string; fileName: string; tables: ParsedTable[]; sheet: number; wide: boolean; canWide: boolean;
-  headers: string[]; rows: string[][]; rowIndex?: number[]; firstDataRow: number; decisions: ColumnMappingDecision[]; tech: Tech | 'Mixed'; flipTilt: boolean; notes: string[];
+  headers: string[]; rows: string[][]; rowIndex?: number[]; firstDataRow: number; decisions: ColumnMappingDecision[]; tech: Tech | 'Mixed'; flipTilt: boolean; notes: string[]; checkChoice?: Record<string, boolean>;
 }
 interface KpiFile extends KpiStage { id: string }
 
@@ -101,6 +103,9 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
   const mappingOf = (f: CsdbFile): Record<number, string> => Object.fromEntries(f.decisions.filter(d => d.mappedField).map(d => [d.columnIndex, d.mappedField!]));
   const checks = useMemo(() => csdb.map(f => checkMapping(mappingOf(f), f.headers)), [csdb]);
   const cur = csdb[active];
+  /** The data check of a file, calculated once per file, mapping and choice. */
+  const checked = useRef(new WeakMap<CsdbFile, CheckedSheet>());
+  const checkOf = (f: CsdbFile): CheckedSheet => { let x = checked.current.get(f); if (!x) { x = checkData(f, config, f.checkChoice); checked.current.set(f, x); } return x; };
 
   const updateMapping = (col: number, field: string) => patchCsdb(active, {
     decisions: cur.decisions.map(d => (d.columnIndex === col ? { ...d, mappedField: field || null, confidence: field ? 1 : 0, status: field ? 'accepted' : 'unmapped', reason: field ? 'Set by you. This header is remembered for the next import.' : 'Not imported.' } : d)),
@@ -118,13 +123,14 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
   };
 
   const commitCsdb = async () => {
-    const stages: CsdbStage[] = csdb.map(f => ({ fileName: f.fileName, sheetName: f.tables[f.sheet].sheetName, headers: f.headers, dataRows: f.rows, firstDataRow: f.firstDataRow, rowIndex: f.rowIndex, mapping: mappingOf(f), tech: f.tech, flipTilt: f.flipTilt }));
+    const stages: CsdbStage[] = csdb.map(f => { const x = checkOf(f); return { fileName: f.fileName, sheetName: f.tables[f.sheet].sheetName, headers: f.headers, dataRows: x.rows, firstDataRow: f.firstDataRow, rowIndex: x.rowIndex, mapping: mappingOf(f), tech: f.tech, flipTilt: f.flipTilt, cleaned: describeChecks(x) }; });
+    const cleaned = csdb.map(checkOf), corrected = cleaned.reduce((a, x) => a + x.corrected, 0), left = cleaned.reduce((a, x) => a + x.removedRows, 0);
     // Headers mapped by hand become synonyms for the next file
     const syn: Record<string, string[]> = { ...project.userSynonyms };
     for (const f of csdb) for (const d of f.decisions) if (d.mappedField && d.reason.startsWith('Set by you')) syn[d.mappedField] = [...new Set([...(syn[d.mappedField] ?? []), normalizeHeader(d.header)])];
     const res = await run('Import site database', 'csdbImport', { stages, project: { ...project, userSynonyms: syn }, config });
     if (!res) return;
-    const sum = res.reports.map(r => `${r.fileName}: ${r.added} cells added, ${r.updated} updated${r.skipped ? `, ${r.skipped} rows skipped` : ''}${r.moved ? `, ${r.moved} sites moved` : ''}`).join('. ');
+    const sum = res.reports.map(r => `${r.fileName}: ${r.added} cells added, ${r.updated} updated${r.skipped ? `, ${r.skipped} rows skipped` : ''}${r.moved ? `, ${r.moved} sites moved` : ''}`).join('. ') + (corrected || left ? `. Data check: ${corrected.toLocaleString('en-US')} values corrected, ${left.toLocaleString('en-US')} rows left out` : '');
     setIssues(res.reports.flatMap(r => r.issues));
     setCsdb([]);
     setStatus(`${sum}.`);
@@ -217,8 +223,8 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
       ))}
       {issues.length > 0 && (
         <details className="p-3 rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
-          <summary className="cursor-pointer font-medium">{issues.length}{issues.length >= 500 ? '+' : ''} row warning(s)</summary>
-          <ul className="mt-2 max-h-52 overflow-y-auto space-y-0.5">{issues.map((x, i) => <li key={i}>Row {x.source?.row}: {x.message}{x.value ? ` (${x.value})` : ''}</li>)}</ul>
+          <summary className="cursor-pointer font-medium">{issues.length}{issues.length >= 500 ? '+' : ''} notes and row warnings</summary>
+          <ul className="mt-2 max-h-52 overflow-y-auto space-y-0.5">{issues.map((x, i) => <li key={i}>{x.source?.row ? `Row ${x.source.row}: ` : ''}{x.message}{x.value ? ` (${x.value})` : ''}</li>)}</ul>
         </details>
       )}
       {kpiReports.map(r => (r.missing.length > 0 || r.unusedCounters.length > 0 || r.duplicates > 0 || r.badTimes > 0) && (
@@ -269,6 +275,7 @@ export const ImportWizardView: React.FC<ImportWizardViewProps> = ({ project, con
             {checks[active].blocking.map(m => <div key={m} className="text-red-600 dark:text-red-400 font-medium">{m}</div>)}
             {checks[active].warnings.map(m => <div key={m} className="text-amber-600 dark:text-amber-400">{m}</div>)}
           </div>
+          <DataCheckPanel result={checkOf(cur)} headers={cur.headers} fileName={cur.fileName} rowNumber={r => cur.firstDataRow + (cur.rowIndex?.[r] ?? r)} onToggle={(id, on) => patchCsdb(active, { checkChoice: { ...cur.checkChoice, [id]: on } })} />
           <div className="overflow-auto max-h-[480px]">
             <table className="w-full text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800 text-slate-500 sticky top-0"><tr>{['Column', 'Sample values', 'Field', 'Confidence', 'Reason'].map(h => <th key={h} className="px-3 py-2 text-left font-medium">{h}</th>)}</tr></thead>
