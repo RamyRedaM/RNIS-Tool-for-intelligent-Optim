@@ -72,6 +72,18 @@ with sync_playwright() as p:
     load(pg, 'CSDB', ['csdb_wide.csv'], '^Import File'); check('One row per site: 36 cells', count(pg, 'Inventory') == 36, side(pg))
     x = fresh(); t = load(x, 'CSDB', ['csdb_no_header.csv'], None); check('File without column names: recognised as 4G by its contents', 'Recognised as a 4G database' in t and 'no header row' in t, t[:500])
     x.get_by_role('button', name='Import File').click(); idle(x); check('File without column names: 36 cells', count(x, 'Inventory') == 36, side(x)); x.context.close()
+    # Data check: an untidy copy of the same database gives the same network
+    x = fresh(); t = load(x, 'CSDB', ['csdb_4g.csv'], None); check('Data check: a tidy file passes', bool(re.search(r'Data check: all \d+ checkpoints are clean', t)), t[:700])
+    x.get_by_role('button', name='Show all checkpoints').click(); check('Data check: all checkpoints can be listed', x.locator('[data-check]').count() >= 20, x.locator('[data-check]').count()); x.context.close()
+    x = fresh(); t = load(x, 'CSDB', ['csdb_untidy.csv'], None); summary = lambda: x.inner_text('[data-testid=data-check-summary]')
+    check('Data check: corrections are counted', '2 row(s) left out' in summary() and '1 suggestion' in summary(), summary()); n0 = summary()
+    check('Data check: a suggestion is not applied', not x.get_by_label('Apply: Azimuth with an extra zero').is_checked())
+    x.get_by_label('Apply: Azimuth with an extra zero').check(); x.wait_for_timeout(150); check('Data check: a suggestion can be applied', '0 suggestion' in summary(), summary())
+    x.get_by_label('Apply: Latitude and longitude exchanged').uncheck(); x.wait_for_timeout(150); off = x.inner_text('[data-check=swapped]'); x.get_by_label('Apply: Latitude and longitude exchanged').check(); x.wait_for_timeout(150)
+    check('Data check: a correction can be switched off', 'not applied' in off and summary() != n0, off)
+    rep = open(download(x, lambda: x.get_by_role('button', name='Correction list (CSV)').click()), encoding='utf-8-sig').read(); check('Data check: correction list names row, column and both values', re.search(r'Azimuth,1200,120,', rep) and 'Row left out' in rep, rep[:400])
+    shot(x, 'data_check'); x.get_by_role('button', name='Import File').click(); idle(x); x.get_by_text('notes and row warnings').click(); t = text(x); check('Data check: 36 cells, corrections in the import notes', count(x, 'Inventory') == 36 and '2 rows left out' in t and '1 row(s) left out' in t, t[:900])
+    t = load(x, 'Nokia RAML', ['dumps_all.zip'], '^Load \\d+ Classes'); check('Data check: the untidy file matches the dump like the tidy one', '36 cells matched, 1 with differences' in t, t[-500:]); x.context.close()
     x = fresh(); load(x, 'CSDB', ['csdb_other_names.csv'], '^Import File'); t = load(x, 'Nokia RAML', ['dumps_all.zip'], '^Load \\d+ Classes')
     check('Other column names in another order: the same match with the dump', '36 cells matched, 1 with differences' in t, t[-500:]); x.context.close()
     for st, n in dict(clean=3, abbreviated=2, multirow=2, wide=3, dms=1).items():
