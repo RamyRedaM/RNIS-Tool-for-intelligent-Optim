@@ -46,7 +46,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, onNavigate, onLoadD
               RF Network Intelligence Studio
             </h1>
             <p className="text-[14.5px] leading-[1.45] text-[#515154] dark:text-[#a1a1a6] max-w-xl">
-              Cell site database decoding, Nokia RAML dump correlation, OSS KPI analysis, 3GPP rule auditing, mapping, and Google Earth export.
+              Decode cell site databases and Nokia RAML dumps, visualize KPI problems on the map, audit 3GPP rules, run SON planning, and export KML/XML/Excel.
             </p>
           </div>
         </div>
